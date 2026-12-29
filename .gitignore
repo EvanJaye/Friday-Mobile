@@ -1,0 +1,30 @@
+# SwiftPM / Xcode build & cache
+.build/
+.swiftpm/
+DerivedData/
+build/
+
+# Xcode user state & package resolution caches
+xcuserdata/
+*.xcuserdatad/
+*.xcuserstate
+*.moved-aside
+*.xccheckout
+*.xcscmblueprint
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+project.xcworkspace/xcshareddata/swiftpm/
+**/xcshareddata/swiftpm/
+
+# macOS / editor noise
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local secrets / environment
+.env
+.env.*
