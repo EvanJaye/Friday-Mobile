@@ -26,6 +26,7 @@ public struct MobileClient: Sendable {
   }
 
   private let base: URL
+  public var requestBaseURL: URL { base }
   private let instance: String
   private let device: String
   private let token: String
@@ -40,6 +41,12 @@ public struct MobileClient: Sendable {
   public static func pair(relay: URL, instance: String, ticket: String, name: String) async throws
     -> Self
   {
+    try await pairWithRoutes(relay: relay, instance: instance, ticket: ticket, name: name).0
+  }
+
+  static func pairWithRoutes(relay: URL, instance: String, ticket: String, name: String)
+    async throws -> (Self, [RouteEndpoint])
+  {
     let input = try Data(url64: ticket)
     guard input.count == 32, !instance.isEmpty else { throw RelayError.invalidTicket }
     let pairKey = V2.key(input, "dsh-pair-v2", salt: instance)
@@ -50,7 +57,8 @@ public struct MobileClient: Sendable {
       "deviceKey": secret.url64, "keyId": keyID,
       "device": ["name": name, "platform": "ios", "id": UUID().uuidString],
     ])
-    let base = relay.appending(path: "api/mobile/v1")
+    let normalizedRelay = RouteClassifier.normalizeBaseURL(relay)
+    let base = normalizedRelay.appending(path: "api/mobile/v1")
     var req = URLRequest(url: base.appending(path: "pair"))
     req.httpMethod = "POST"
     req.setValue(instance, forHTTPHeaderField: "X-Dsh-Instance")
@@ -66,11 +74,25 @@ public struct MobileClient: Sendable {
       let proto: Int
       let sealed: Data
     }
+    struct AddressCandidate: Decodable {
+      let url: String?
+      init(from decoder: Decoder) throws {
+        if let str = try? decoder.singleValueContainer().decode(String.self) {
+          url = str
+        } else {
+          struct Obj: Decodable { let url: String? }
+          url = try? Obj(from: decoder).url
+        }
+      }
+    }
     struct Identity: Decodable {
       let ok: Bool
       let proto: Int
       let deviceId, token: String
       let deviceCredential: String?
+      let lanUrls: [AddressCandidate]?
+      let directUrl: String?
+      let cloudflareUrl: String?
     }
     let wire = try JSONDecoder().decode(Wire.self, from: data)
     guard wire.ok, wire.proto == 2 else { throw RelayError.invalidEnvelope }
@@ -80,18 +102,41 @@ public struct MobileClient: Sendable {
     guard identity.ok, identity.proto == 2, !identity.deviceId.isEmpty, !token.isEmpty else {
       throw RelayError.invalidEnvelope
     }
-    return Self(
-      Credential(
-        base: base, instance: instance, device: identity.deviceId, token: token, keyID: keyID,
-        secret: secret))
+    var discovered: [RouteEndpoint] = []
+    let directEP = identity.directUrl.flatMap {
+      RouteClassifier.validateCandidate($0, kind: .direct)
+    }
+    if let directEP { discovered.append(directEP) }
+    for entry in identity.lanUrls ?? [] {
+      guard let raw = entry.url,
+        let ep = RouteClassifier.validateCandidate(raw, kind: .lan)
+      else { continue }
+      if ep.url == directEP?.url { continue }
+      discovered.append(ep)
+    }
+    if let cf = identity.cloudflareUrl,
+      let ep = RouteClassifier.validateCandidate(cf, kind: .cloudflare)
+    {
+      discovered.append(ep)
+    }
+    return (
+      Self(
+        Credential(
+          base: base, instance: instance, device: identity.deviceId, token: token, keyID: keyID,
+          secret: secret)),
+      RouteClassifier.dedupeAndSort(discovered)
+    )
   }
 
-  func prepare(_ endpoint: String, query: [URLQueryItem], body: Data? = nil) throws -> (
+  func prepare(
+    _ endpoint: String, query: [URLQueryItem], body: Data? = nil, timeout: TimeInterval? = nil
+  ) throws -> (
     URLRequest, String
   ) {
     var url = base.appending(path: endpoint)
     if !query.isEmpty { url.append(queryItems: query) }
-    var req = URLRequest(url: url, timeoutInterval: endpoint == "status" ? 8 : 60)
+    var req = URLRequest(
+      url: url, timeoutInterval: timeout ?? (endpoint == "status" ? 8 : 60))
     let method = body == nil ? "GET" : "POST"
     let nonce = Data(AES.GCM.Nonce()).url64
     let ts = String(Int64(Date().timeIntervalSince1970 * 1000))
@@ -112,9 +157,10 @@ public struct MobileClient: Sendable {
   }
 
   public func request<T: Decodable>(
-    _ endpoint: String, query: [URLQueryItem] = [], body: Data? = nil, as type: T.Type
+    _ endpoint: String, query: [URLQueryItem] = [], body: Data? = nil, timeout: TimeInterval? = nil,
+    as type: T.Type
   ) async throws -> T {
-    let (req, suffix) = try prepare(endpoint, query: query, body: body)
+    let (req, suffix) = try prepare(endpoint, query: query, body: body, timeout: timeout)
     let (data, response) = try await Self.network.data(for: req)
     try Self.check(response)
     let decoder = JSONDecoder()

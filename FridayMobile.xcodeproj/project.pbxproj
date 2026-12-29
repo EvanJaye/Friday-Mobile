@@ -7,22 +7,36 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1BA738CD5B963925E425BA22 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 563784A8732F44FC15059B9F /* CoreFoundation.framework */; };
 		1E0C76D12B9C2D6A26B74AF5 /* Friday.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB988ECF3E4CEC3B3F86592 /* Friday.swift */; };
 		2462D1E25D3EEA09714C2DD9 /* LiveChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FE7FE0C43BC87BA598BEC61 /* LiveChat.swift */; };
+		4A4276BBA3B6594F4A6945E7 /* HostConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84E73CFBC1190EBAB06D8548 /* HostConnection.swift */; };
 		4FA3CBD1EE69C7352C7ED3CD /* Conversations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23CAFCEAD22C9631CE740525 /* Conversations.swift */; };
+		521E55CE92C7E27968F75CDB /* CTailcatBridge.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 007649D01D354E0538B226AE /* CTailcatBridge.xcframework */; };
 		716D3E7E3FA54CC053B02CC0 /* FridayCore in Frameworks */ = {isa = PBXBuildFile; productRef = 93A94A6F9E740C0A353B7891 /* FridayCore */; };
+		721149BABE4D05D0958BDBF9 /* libresolv.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 66B5A86D26143A31905B7BCF /* libresolv.tbd */; };
 		8D2989D1622FE25DB59C0131 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 151877B5D148CDA154C60841 /* Pairing.swift */; };
+		9DF455A1ACFEF247C0C7F250 /* TailcatRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A98DFF22AAD145FE0BFD2A3 /* TailcatRuntime.swift */; };
+		AA7B7323F17A31F602F7A7B9 /* Routes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94B716AF7B1B9DA85DA38DBD /* Routes.swift */; };
 		C8F2FA54AB83D2B0A99A53E2 /* FilePreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5000B95E35CEAFFC308932B /* FilePreview.swift */; };
+		FDAC0721C802A72C163F30AF /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6D149A573E3AA554A0B012D4 /* Security.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		007649D01D354E0538B226AE /* CTailcatBridge.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = CTailcatBridge.xcframework; path = TailcatBridge/CTailcatBridge.xcframework; sourceTree = "<group>"; };
 		08619D26ABE71069895D6A30 /* friday-mobile */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "friday-mobile"; path = .; sourceTree = SOURCE_ROOT; };
 		151877B5D148CDA154C60841 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		23CAFCEAD22C9631CE740525 /* Conversations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Conversations.swift; sourceTree = "<group>"; };
 		2AE5A5F36D4A9CDCD9267300 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		563784A8732F44FC15059B9F /* CoreFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreFoundation.framework; path = System/Library/Frameworks/CoreFoundation.framework; sourceTree = SDKROOT; };
 		5FE7FE0C43BC87BA598BEC61 /* LiveChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveChat.swift; sourceTree = "<group>"; };
+		66B5A86D26143A31905B7BCF /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
+		6D149A573E3AA554A0B012D4 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		7AB988ECF3E4CEC3B3F86592 /* Friday.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Friday.swift; sourceTree = "<group>"; };
+		84E73CFBC1190EBAB06D8548 /* HostConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostConnection.swift; sourceTree = "<group>"; };
+		8A98DFF22AAD145FE0BFD2A3 /* TailcatRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailcatRuntime.swift; sourceTree = "<group>"; };
 		8C454630B4BFE9930E183D87 /* FridayMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = FridayMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		94B716AF7B1B9DA85DA38DBD /* Routes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Routes.swift; sourceTree = "<group>"; };
 		F5000B95E35CEAFFC308932B /* FilePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreview.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -32,6 +46,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				716D3E7E3FA54CC053B02CC0 /* FridayCore in Frameworks */,
+				521E55CE92C7E27968F75CDB /* CTailcatBridge.xcframework in Frameworks */,
+				1BA738CD5B963925E425BA22 /* CoreFoundation.framework in Frameworks */,
+				FDAC0721C802A72C163F30AF /* Security.framework in Frameworks */,
+				721149BABE4D05D0958BDBF9 /* libresolv.tbd in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -52,9 +70,12 @@
 				23CAFCEAD22C9631CE740525 /* Conversations.swift */,
 				F5000B95E35CEAFFC308932B /* FilePreview.swift */,
 				7AB988ECF3E4CEC3B3F86592 /* Friday.swift */,
+				84E73CFBC1190EBAB06D8548 /* HostConnection.swift */,
 				2AE5A5F36D4A9CDCD9267300 /* Info.plist */,
 				5FE7FE0C43BC87BA598BEC61 /* LiveChat.swift */,
 				151877B5D148CDA154C60841 /* Pairing.swift */,
+				94B716AF7B1B9DA85DA38DBD /* Routes.swift */,
+				8A98DFF22AAD145FE0BFD2A3 /* TailcatRuntime.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -72,8 +93,20 @@
 			children = (
 				B188ABDDD4D84D41C57A53C2 /* App */,
 				0B3EA72A31E46EFF0DCB790E /* Packages */,
+				F32F02792A84E261E018BE98 /* Frameworks */,
 				BAE642F387D6F70A733A25C1 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		F32F02792A84E261E018BE98 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				563784A8732F44FC15059B9F /* CoreFoundation.framework */,
+				007649D01D354E0538B226AE /* CTailcatBridge.xcframework */,
+				66B5A86D26143A31905B7BCF /* libresolv.tbd */,
+				6D149A573E3AA554A0B012D4 /* Security.framework */,
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -139,8 +172,11 @@
 				4FA3CBD1EE69C7352C7ED3CD /* Conversations.swift in Sources */,
 				C8F2FA54AB83D2B0A99A53E2 /* FilePreview.swift in Sources */,
 				1E0C76D12B9C2D6A26B74AF5 /* Friday.swift in Sources */,
+				4A4276BBA3B6594F4A6945E7 /* HostConnection.swift in Sources */,
 				2462D1E25D3EEA09714C2DD9 /* LiveChat.swift in Sources */,
 				8D2989D1622FE25DB59C0131 /* Pairing.swift in Sources */,
+				AA7B7323F17A31F602F7A7B9 /* Routes.swift in Sources */,
+				9DF455A1ACFEF247C0C7F250 /* TailcatRuntime.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -153,6 +189,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"TailcatBridge\"",
+				);
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -172,6 +212,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CURRENT_PROJECT_VERSION = 1;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"TailcatBridge\"",
+				);
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

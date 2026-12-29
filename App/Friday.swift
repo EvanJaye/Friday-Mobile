@@ -5,38 +5,12 @@ import SwiftUI
   var body: some Scene { WindowGroup { HomeView().tint(.indigo) } }
 }
 
-private enum Connection: String {
-  case online = "在线"
-  case offline = "无法连接"
-  case checking = "检查中"
-  case expired = "请重新配对"
-
-  var color: Color {
-    switch self {
-    case .online: .green
-    case .expired: .orange
-    default: .secondary
-    }
-  }
-
-  static func probe(_ host: Host) async -> Self {
-    do {
-      try await host.client.checkStatus()
-      return .online
-    } catch RelayError.http(let code) where code == 401 || code == 403 {
-      return .expired
-    } catch {
-      return .offline
-    }
-  }
-}
-
 private struct HomeView: View {
   @Environment(\.scenePhase) private var phase
   @AppStorage("selectedHostID") private var selectedHostID = ""
 
   @State private var hosts: [Host] = []
-  @State private var states: [String: Connection] = [:]
+  @State private var connections: [String: HostConnection] = [:]
   @State private var workspaces: [Workspace] = []
   @State private var allSessions: [Conversation] = []
   @State private var loading = false
@@ -55,13 +29,15 @@ private struct HomeView: View {
 
   @State private var adding = false
   @State private var managingHosts = false
+  @State private var routingHost: HostConnection?
   @State private var removing: Host?
   @State private var vaultError = false
   @State private var createError = false
   @State private var creating = false
   @State private var revision = 0
 
-  @State private var createdTarget: (host: Host, chat: Conversation, workspaceName: String)?
+  @State private var createdTarget:
+    (connection: HostConnection, chat: Conversation, workspaceName: String)?
   @State private var showCreated = false
 
   private let vault = HostVault()
@@ -70,9 +46,13 @@ private struct HomeView: View {
     hosts.first(where: { $0.id == selectedHostID }) ?? hosts.first
   }
 
-  private var currentState: Connection {
-    guard let currentHost else { return .offline }
-    return states[currentHost.id] ?? .checking
+  private var currentConnection: HostConnection? {
+    guard let currentHost else { return nil }
+    return connections[currentHost.id]
+  }
+
+  private var currentState: HostOnlineState {
+    currentConnection?.state ?? .checking
   }
 
   private var hasActiveFilter: Bool {
@@ -155,34 +135,62 @@ private struct HomeView: View {
             Button("添加电脑") { adding = true }
               .buttonStyle(.borderedProminent)
           }
-        } else if let host = currentHost {
-          contentList(host: host)
+        } else if let host = currentHost, let connection = currentConnection {
+          contentList(host: host, connection: connection)
         }
       }
       .toolbar(.hidden, for: .navigationBar)
       .safeAreaInset(edge: .top, spacing: 0) {
-        if !hosts.isEmpty, let host = currentHost {
-          topBar(host: host)
+        if !hosts.isEmpty, let host = currentHost, let connection = currentConnection {
+          VStack(spacing: 6) {
+            topBar(host: host, connection: connection)
+            if let notice = connection.routeNotice {
+              Button {
+                withAnimation(.easeOut(duration: 0.16)) {
+                  connection.routeNotice = nil
+                }
+              } label: {
+                HStack(spacing: 6) {
+                  Image(systemName: connection.activeEndpoint.kind.systemImage)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.indigo)
+                  Text(notice)
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color(.separator).opacity(0.28), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
+              }
+              .buttonStyle(.plain)
+              .transition(.move(edge: .top).combined(with: .opacity))
+            }
+          }
         }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        if !hosts.isEmpty, let host = currentHost {
-          bottomBar(host: host)
+        if !hosts.isEmpty, let host = currentHost, let connection = currentConnection {
+          bottomBar(host: host, connection: connection)
         }
       }
       .navigationDestination(isPresented: $showCreated) {
         if let createdTarget {
           Transcript(
-            client: createdTarget.host.client,
+            client: createdTarget.connection.client,
             chat: createdTarget.chat,
-            hostName: createdTarget.host.name,
-            workspaceName: createdTarget.workspaceName)
+            hostName: createdTarget.connection.host.name,
+            workspaceName: createdTarget.workspaceName,
+            connection: createdTarget.connection)
         }
       }
       .sheet(isPresented: $adding) {
         Pairing(existing: Set(hosts.map(\.id))) { host in
           try vault.save(host)
           hosts.append(host)
+          let conn = makeConnection(for: host)
+          connections[host.id] = conn
           selectedHostID = host.id
           revision += 1
         }
@@ -190,11 +198,15 @@ private struct HomeView: View {
       .sheet(isPresented: $managingHosts) {
         HostManagerSheet(
           hosts: hosts,
-          states: states,
+          connections: connections,
           selectedHostID: selectedHostID,
           onSelect: { host in
             selectedHostID = host.id
             managingHosts = false
+          },
+          onManageRoutes: { conn in
+            managingHosts = false
+            routingHost = conn
           },
           onAdd: {
             managingHosts = false
@@ -206,6 +218,9 @@ private struct HomeView: View {
           },
           onRefresh: { await refreshStates() })
       }
+      .sheet(item: $routingHost) { conn in
+        HostRouteSheet(connection: conn)
+      }
       .confirmationDialog(
         "移除这台电脑？",
         isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
@@ -214,9 +229,10 @@ private struct HomeView: View {
       ) { host in
         Button("从本机移除 \(host.name)", role: .destructive) {
           do {
+            connections[host.id]?.stopTunnel()
             try vault.remove(host.id)
             hosts.removeAll { $0.id == host.id }
-            states[host.id] = nil
+            connections[host.id] = nil
             if selectedHostID == host.id {
               selectedHostID = hosts.first?.id ?? ""
             }
@@ -231,7 +247,11 @@ private struct HomeView: View {
       .alert("钥匙串访问失败", isPresented: $vaultError) { Button("重试") { loadHosts() } }
       .alert("无法确认会话是否创建，请先刷新列表", isPresented: $createError) { Button("好") {} }
       .onChange(of: phase, initial: true) { _, new in
-        if new == .active { loadHosts() }
+        if new == .active {
+          loadHosts()
+        } else if new == .background {
+          TailcatRuntime.shared.stopAll()
+        }
       }
       .task(id: "\(revision)-\(phase == .active)") {
         guard phase == .active else { return }
@@ -246,7 +266,7 @@ private struct HomeView: View {
     }
   }
 
-  private func topBar(host: Host) -> some View {
+  private func topBar(host: Host, connection: HostConnection) -> some View {
     HStack(spacing: 10) {
       Image(systemName: "sparkles")
         .font(.title3.weight(.semibold))
@@ -258,12 +278,13 @@ private struct HomeView: View {
       Menu {
         Section("切换电脑") {
           ForEach(hosts) { item in
-            let state = states[item.id] ?? .checking
+            let itemConn = connections[item.id]
+            let summary = itemConn?.routeBadgeSummary ?? "检查中"
             Button {
               selectedHostID = item.id
             } label: {
               HStack {
-                Text("\(item.name) · \(state.rawValue)")
+                Text("\(item.name) · \(summary)")
                 if item.id == host.id {
                   Image(systemName: "checkmark")
                 }
@@ -272,6 +293,9 @@ private struct HomeView: View {
           }
         }
         Divider()
+        Button("连接线路…", systemImage: connection.activeEndpoint.kind.systemImage) {
+          routingHost = connection
+        }
         Button("添加电脑…", systemImage: "plus") { adding = true }
         Button("管理电脑…", systemImage: "gearshape") { managingHosts = true }
       } label: {
@@ -291,7 +315,13 @@ private struct HomeView: View {
             .foregroundStyle(.primary)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(maxWidth: 132, alignment: .leading)
+            .frame(maxWidth: 124, alignment: .leading)
+          if currentState == .online {
+            Image(systemName: connection.activeEndpoint.kind.systemImage)
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(connection.activeEndpoint.kind == .lan ? .green : .secondary)
+              .accessibilityLabel(connection.routeBadgeSummary)
+          }
           Image(systemName: "chevron.down")
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.secondary)
@@ -348,7 +378,7 @@ private struct HomeView: View {
     .padding(.bottom, 10)
   }
 
-  private func contentList(host: Host) -> some View {
+  private func contentList(host: Host, connection: HostConnection) -> some View {
     let visibleSections = sections
     let hasQuery = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
@@ -388,7 +418,9 @@ private struct HomeView: View {
         } else {
           ForEach(Array(visibleSections.enumerated()), id: \.element.id) { index, section in
             let isCollapsed = !hasQuery && collapsedWorkspaces.contains(section.id)
-            workspaceSectionView(host: host, section: section, isCollapsed: isCollapsed, hasQuery: hasQuery)
+            workspaceSectionView(
+              host: host, connection: connection, section: section, isCollapsed: isCollapsed,
+              hasQuery: hasQuery)
               .padding(.top, index == 0 ? 4 : 20)
           }
         }
@@ -405,7 +437,8 @@ private struct HomeView: View {
 
   @ViewBuilder
   private func workspaceSectionView(
-    host: Host, section: WorkspaceSection, isCollapsed: Bool, hasQuery: Bool
+    host: Host, connection: HostConnection, section: WorkspaceSection, isCollapsed: Bool,
+    hasQuery: Bool
   ) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       Button {
@@ -456,10 +489,11 @@ private struct HomeView: View {
             VStack(alignment: .leading, spacing: 0) {
               NavigationLink {
                 Transcript(
-                  client: host.client,
+                  client: connection.client,
                   chat: chat,
                   hostName: host.name,
-                  workspaceName: section.title)
+                  workspaceName: section.title,
+                  connection: connection)
               } label: {
                 CompactConversationRow(chat: chat)
               }
@@ -496,10 +530,11 @@ private struct HomeView: View {
                   ForEach(children) { child in
                     NavigationLink {
                       Transcript(
-                        client: host.client,
+                        client: connection.client,
                         chat: child,
                         hostName: host.name,
-                        workspaceName: section.title)
+                        workspaceName: section.title,
+                        connection: connection)
                     } label: {
                       CompactSubagentRow(chat: child)
                     }
@@ -546,10 +581,11 @@ private struct HomeView: View {
               ForEach(section.groups.orphanSubagents) { child in
                 NavigationLink {
                   Transcript(
-                    client: host.client,
+                    client: connection.client,
                     chat: child,
                     hostName: host.name,
-                    workspaceName: section.title)
+                    workspaceName: section.title,
+                    connection: connection)
                 } label: {
                   CompactSubagentRow(chat: child)
                 }
@@ -562,7 +598,7 @@ private struct HomeView: View {
     }
   }
 
-  private func bottomBar(host: Host) -> some View {
+  private func bottomBar(host: Host, connection: HostConnection) -> some View {
     HStack(spacing: 10) {
       if searching {
         HStack(spacing: 8) {
@@ -608,7 +644,7 @@ private struct HomeView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("取消搜索")
       } else {
-        newSessionControl(host: host)
+        newSessionControl(host: host, connection: connection)
 
         Button {
           withAnimation(.easeOut(duration: 0.18)) {
@@ -634,7 +670,7 @@ private struct HomeView: View {
   }
 
   @ViewBuilder
-  private func newSessionControl(host: Host) -> some View {
+  private func newSessionControl(host: Host, connection: HostConnection) -> some View {
     let label = HStack(spacing: 8) {
       if creating {
         ProgressView().controlSize(.small)
@@ -658,7 +694,7 @@ private struct HomeView: View {
 
     if workspaces.count == 1, let only = workspaces.first {
       Button {
-        createSession(host: host, in: only)
+        createSession(connection: connection, in: only)
       } label: {
         label
       }
@@ -669,7 +705,7 @@ private struct HomeView: View {
         Section("选择工作区") {
           ForEach(workspaces) { ws in
             Button(ws.displayName, systemImage: "folder") {
-              createSession(host: host, in: ws)
+              createSession(connection: connection, in: ws)
             }
           }
         }
@@ -690,24 +726,46 @@ private struct HomeView: View {
     }
   }
 
-  private func createSession(host: Host, in workspace: Workspace) {
+  private func createSession(connection: HostConnection, in workspace: Workspace) {
     guard !creating else { return }
     creating = true
     Task {
       defer { creating = false }
+      let attemptEndpoint = connection.activeEndpoint
       do {
-        let chat = try await host.client.create(in: workspace)
-        createdTarget = (host: host, chat: chat, workspaceName: workspace.displayName)
+        let chat = try await connection.client.create(in: workspace)
+        createdTarget = (connection: connection, chat: chat, workspaceName: workspace.displayName)
         showCreated = true
       } catch {
+        await connection.noteFailure(error, failedEndpoint: attemptEndpoint)
         createError = true
       }
     }
   }
 
+  private func makeConnection(for host: Host) -> HostConnection {
+    let conn = HostConnection(host: host)
+    conn.onHostUpdated = { updated in
+      if let idx = hosts.firstIndex(where: { $0.id == updated.id }) {
+        hosts[idx] = updated
+      }
+      try? vault.save(updated)
+    }
+    return conn
+  }
+
   private func loadHosts() {
     do {
       hosts = try vault.load()
+      let liveIDs = Set(hosts.map(\.id))
+      connections = connections.filter { liveIDs.contains($0.key) }
+      for host in hosts {
+        if let existing = connections[host.id] {
+          existing.syncHost(host)
+        } else {
+          connections[host.id] = makeConnection(for: host)
+        }
+      }
       if selectedHostID.isEmpty || !hosts.contains(where: { $0.id == selectedHostID }) {
         selectedHostID = hosts.first?.id ?? ""
       }
@@ -718,14 +776,20 @@ private struct HomeView: View {
   }
 
   private func refreshStates() async {
-    await withTaskGroup(of: (String, Connection).self) { group in
-      for host in hosts { group.addTask { (host.id, await Connection.probe(host)) } }
-      for await (id, state) in group where !Task.isCancelled { states[id] = state }
+    let targets = Array(connections.values)
+    await withTaskGroup(of: Void.self) { group in
+      for conn in targets {
+        group.addTask {
+          await conn.probeAll(notifySwitch: conn.id == selectedHostID)
+        }
+      }
     }
   }
 
   private func reloadCurrentHost() async {
-    guard let host = currentHost, !Task.isCancelled else { return }
+    guard let host = currentHost, let connection = currentConnection, !Task.isCancelled else {
+      return
+    }
     if lastLoadedHostID != host.id {
       workspaces = []
       allSessions = []
@@ -734,22 +798,20 @@ private struct HomeView: View {
     }
     loading = true
     defer { loading = false }
+    await connection.probeAll(notifySwitch: true)
+    guard !Task.isCancelled, currentHost?.id == host.id else { return }
     do {
-      async let wsTask = host.client.workspaces()
-      async let sessionsTask = host.client.allSessions()
-      try await host.client.checkStatus()
+      async let wsTask = connection.performRead { try await $0.workspaces() }
+      async let sessionsTask = connection.performRead { try await $0.allSessions() }
       let (loadedWorkspaces, loadedSessions) = try await (wsTask, sessionsTask)
       guard !Task.isCancelled, currentHost?.id == host.id else { return }
       workspaces = loadedWorkspaces
       allSessions = loadedSessions
-      states[host.id] = .online
       failed = false
     } catch RelayError.http(let code) where code == 401 || code == 403 {
-      states[host.id] = .expired
       failed = true
     } catch {
       if !Task.isCancelled {
-        states[host.id] = .offline
         failed = true
       }
     }
@@ -830,9 +892,10 @@ private struct CompactSubagentRow: View {
 
 private struct HostManagerSheet: View {
   let hosts: [Host]
-  let states: [String: Connection]
+  let connections: [String: HostConnection]
   let selectedHostID: String
   let onSelect: (Host) -> Void
+  let onManageRoutes: (HostConnection) -> Void
   let onAdd: () -> Void
   let onRemove: (Host) -> Void
   let onRefresh: () async -> Void
@@ -841,9 +904,10 @@ private struct HostManagerSheet: View {
   var body: some View {
     NavigationStack {
       List {
-        Section("已配对的电脑 · \(hosts.count)") {
-          ForEach(hosts) { host in
-            let state = states[host.id] ?? .checking
+        ForEach(Array(hosts.enumerated()), id: \.element.id) { index, host in
+          let conn = connections[host.id]
+          let state = conn?.state ?? .checking
+          Section {
             Button {
               onSelect(host)
             } label: {
@@ -851,35 +915,80 @@ private struct HostManagerSheet: View {
                 Image(systemName: "laptopcomputer")
                   .font(.title3)
                   .foregroundStyle(.indigo)
-                  .frame(width: 36, height: 36)
+                  .frame(width: 38, height: 38)
                   .background(.indigo.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 3) {
                   HStack(spacing: 6) {
                     Text(host.name)
                       .font(.headline)
                       .foregroundStyle(.primary)
+                      .lineLimit(1)
+                      .truncationMode(.tail)
                     if host.id == selectedHostID {
                       Image(systemName: "checkmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(.indigo)
+                        .fixedSize()
                     }
                   }
-                  Text(host.address)
-                    .font(.caption)
+                  Text(conn?.activeEndpoint.hostDisplay ?? host.address)
+                    .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 }
-                Spacer()
+                .layoutPriority(1)
+                Spacer(minLength: 8)
                 HStack(spacing: 5) {
                   Circle().fill(state.color).frame(width: 7, height: 7)
                   Text(state.rawValue)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
+                .fixedSize()
               }
               .padding(.vertical, 3)
+              .contentShape(Rectangle())
             }
-            .swipeActions {
+            .buttonStyle(.plain)
+            .swipeActions(edge: .trailing) {
               Button("移除", role: .destructive) { onRemove(host) }
+            }
+
+            if let conn {
+              NavigationLink {
+                HostRouteForm(connection: conn)
+              } label: {
+                HStack(spacing: 10) {
+                  Image(systemName: conn.activeEndpoint.kind.systemImage)
+                    .font(.subheadline)
+                    .foregroundStyle(
+                      conn.state == .online && conn.activeEndpoint.kind == .lan
+                        ? Color.green : Color.secondary
+                    )
+                    .frame(width: 24)
+                  Text("连接线路")
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                  Spacer(minLength: 8)
+                  HStack(spacing: 4) {
+                    Text(conn.routeBadgeSummary)
+                    if let ms = conn.activeLatencyMs {
+                      Text("· \(ms) ms")
+                        .monospacedDigit()
+                    }
+                  }
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+                  .fixedSize()
+                }
+              }
+            }
+          } header: {
+            if index == 0 {
+              Text("已配对的电脑 · \(hosts.count)")
             }
           }
         }

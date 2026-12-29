@@ -12,6 +12,11 @@ targets:
     sources: [App]
     dependencies:
       - package: FridayCore
+      - framework: TailcatBridge/CTailcatBridge.xcframework
+        embed: false
+      - sdk: CoreFoundation.framework
+      - sdk: Security.framework
+      - sdk: libresolv.tbd
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.friday.mobile

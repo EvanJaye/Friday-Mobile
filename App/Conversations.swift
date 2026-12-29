@@ -217,23 +217,31 @@ private struct SubagentRow: View {
 
 struct Transcript: View {
   let client: MobileClient
+  let connection: HostConnection?
   let chat: Conversation
   let hostName: String
   let workspaceName: String
+  private var activeClient: MobileClient { connection?.client ?? client }
   @State private var live: LiveChat
   @Environment(\.scenePhase) private var phase
-  init(client: MobileClient, chat: Conversation, hostName: String, workspaceName: String) {
+  init(
+    client: MobileClient, chat: Conversation, hostName: String, workspaceName: String,
+    connection: HostConnection? = nil
+  ) {
     self.client = client
+    self.connection = connection
     self.chat = chat
     self.hostName = hostName
     self.workspaceName = workspaceName
-    _live = State(initialValue: LiveChat(client: client, chat: chat))
+    _live = State(initialValue: LiveChat(client: client, chat: chat, connection: connection))
   }
   @State private var busy = false
   @State private var loaded = false
-  @State private var autoLoadReady = false
   @State private var didLoadOlder = false
-  @State private var lastAttemptedCursor: Int?
+  @State private var nearBottom = true
+  @State private var nearHistory = false
+  @State private var pullArmed = false
+  @GestureState private var pullingHistory = false
   @State private var error: String?
   @State private var downloadingFileName: String?
   @State private var downloadTask: Task<Void, Never>?
@@ -241,162 +249,189 @@ struct Transcript: View {
   @State private var lastPreviewDirectory: URL?
   @State private var previewError: String?
 
-  private func anchorID(from entries: [TranscriptEntry]) -> String? {
-    entries.first {
-      if case .processGroup = $0 { return false }
-      return true
-    }?.id ?? entries.first?.id
-  }
-
   var body: some View {
-    let entries = TranscriptGrouping.group(live.history.messages, isLiveRunning: live.running)
+    let entries = TranscriptGrouping.group(
+      live.history.messages, isLiveRunning: live.running, hasEarlier: live.history.cursor != nil)
     ScrollViewReader { proxy in
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 0) {
-          if let error {
-            HStack(spacing: 8) {
-              Image(systemName: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-              Text(error)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-              Button("重试") {
-                Task { await load(proxy, anchor: anchorID(from: entries), isAuto: false) }
-              }
-              .font(.caption.weight(.medium))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-          } else if busy && loaded {
-            HStack(spacing: 6) {
-              ProgressView().controlSize(.small)
-              Text("正在加载更早的消息…")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-          } else if loaded && live.history.cursor != nil {
-            Color.clear
-              .frame(height: 1)
-              .frame(maxWidth: .infinity)
-              .onAppear {
-                guard autoLoadReady, !busy, error == nil,
-                  let cursor = live.history.cursor,
-                  cursor != lastAttemptedCursor
-                else { return }
-                Task { await load(proxy, anchor: anchorID(from: entries), isAuto: true) }
-              }
-          } else if loaded && didLoadOlder && !entries.isEmpty {
-            Text("已显示全部消息")
-              .font(.caption2)
-              .foregroundStyle(.tertiary)
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 6)
-          } else if loaded && !live.running && entries.isEmpty {
-            ContentUnavailableView("暂无消息", systemImage: "bubble.left")
-          }
-          ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-            let prevIsUser = index > 0 && entries[index - 1].isUser
-            let topPadding: CGFloat =
-              index == 0
-              ? 0
-              : entry.isUser ? 24 : (prevIsUser ? 16 : 12)
-            entryView(entry)
-              .padding(.top, topPadding)
-              .id(entry.id)
-          }
-          if !live.pending.isEmpty {
-            UserBubble(text: live.pending, caption: "发送中…")
-              .padding(.top, entries.isEmpty ? 0 : 24)
-          }
-          if live.running || !live.answer.isEmpty {
-            let topPadding: CGFloat =
-              (!live.pending.isEmpty || entries.last?.isUser == true)
-              ? 16
-              : (entries.isEmpty ? 0 : 12)
-            VStack(alignment: .leading, spacing: 8) {
-              if live.answer.isEmpty || live.stopping {
-                if live.stopping {
-                  ProgressView("正在请求停止任务…")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                } else if !live.cards.isEmpty {
-                  Label("等待你在下方卡片中审批…", systemImage: "hand.raised.fill")
-                    .font(.subheadline).foregroundStyle(.orange)
-                } else {
-                  HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Friday 正在处理…").font(.subheadline).foregroundStyle(.secondary)
+      VStack(spacing: 0) {
+        GeometryReader { viewport in
+          let top = viewport.safeAreaInsets.top
+          let height = viewport.size.height + top
+          // Keep the newest edge at offset zero. Older pages append beyond the
+          // visible rows, so loading them never needs a corrective scroll.
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+              Color.clear.frame(height: 16).id("bottom")
+              if live.running || !live.answer.isEmpty {
+                let topPadding: CGFloat =
+                  (!live.pending.isEmpty || entries.last?.isUser == true)
+                  ? 16
+                  : (entries.isEmpty ? 0 : 12)
+                VStack(alignment: .leading, spacing: 8) {
+                  if live.answer.isEmpty || live.stopping {
+                    if live.stopping {
+                      ProgressView("正在请求停止任务…")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    } else if !live.cards.isEmpty {
+                      Label("等待你在下方卡片中审批…", systemImage: "hand.raised.fill")
+                        .font(.subheadline).foregroundStyle(.orange)
+                    } else {
+                      HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Friday 正在处理…").font(.subheadline).foregroundStyle(.secondary)
+                      }
+                    }
+                  } else {
+                    MarkdownText(source: live.answer)
                   }
                 }
-              } else {
-                MarkdownText(source: live.answer)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, topPadding)
+                .scaleEffect(x: 1, y: -1)
+              }
+              if !live.pending.isEmpty {
+                UserBubble(text: live.pending, caption: "发送中…")
+                  .padding(.top, entries.isEmpty ? 0 : 24)
+                  .scaleEffect(x: 1, y: -1)
+              }
+              ForEach(Array(entries.enumerated().reversed()), id: \.element.id) { index, entry in
+                let prevIsUser = index > 0 && entries[index - 1].isUser
+                let topPadding: CGFloat =
+                  index == 0
+                  ? 0
+                  : entry.isUser ? 24 : (prevIsUser ? 16 : 12)
+                entryView(entry)
+                  .padding(.top, topPadding)
+                  .scaleEffect(x: 1, y: -1)
+                  .id(entry.id)
+              }
+              if loaded && !live.running && entries.isEmpty {
+                ContentUnavailableView("暂无消息", systemImage: "bubble.left").scaleEffect(x: 1, y: -1)
+              }
+              if error != nil || (loaded && (live.history.cursor != nil || didLoadOlder)) {
+                ZStack {
+                  Color.clear
+                  if let error {
+                    HStack(spacing: 8) {
+                      Image(systemName: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                      Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                      Button("重试") {
+                        Task { await load() }
+                      }
+                      .font(.caption.weight(.medium))
+                    }
+                    .frame(maxWidth: .infinity)
+                  } else if busy {
+                    HStack(spacing: 6) {
+                      ProgressView().controlSize(.small)
+                      Text("正在加载更早的消息…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                  } else if live.history.cursor != nil {
+                    Button("加载更早的消息") { Task { await load() } }
+                      .font(.caption)
+                  } else if didLoadOlder {
+                    Text("已显示全部消息")
+                      .font(.caption2)
+                      .foregroundStyle(.tertiary)
+                  }
+                }
+                .frame(height: 36)
+
+                .scaleEffect(x: 1, y: -1)
               }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, topPadding)
+            .padding(.horizontal, 16).padding(.bottom, top + 12)
+            .frame(minHeight: height, alignment: .bottom)
+            .onGeometryChange(for: Bool.self) {
+              $0.frame(in: .named("history")).minY >= -32
+            } action: { nearBottom = $0 }
+            .onGeometryChange(for: Bool.self) {
+              $0.frame(in: .named("history")).maxY <= height * 2.5
+            } action: { near in
+              if #unavailable(iOS 18) { nearHistory = near }
+            }
           }
-          Color.clear.frame(height: 16).id("bottom")
-        }.padding(.horizontal, 16).padding(.top, 12)
-      }.scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
+          .modifier(HistoryEdges(nearHistory: $nearHistory))
+          .coordinateSpace(name: "history")
+          .scaleEffect(x: 1, y: -1)
+          .scrollBounceBehavior(.always, axes: .vertical)
+          .scrollDismissesKeyboard(.interactively)
+          .simultaneousGesture(
+            DragGesture(minimumDistance: 10, coordinateSpace: .global)
+              .updating($pullingHistory) { drag, pulling, _ in
+                if drag.translation.height > max(10, abs(drag.translation.width)) {
+                  pulling = true
+                }
+              }
+          )
+          .onChange(of: pullingHistory) { _, pulling in
+            guard pulling else { return }
+            pullArmed = true
+            loadHistoryIfNeeded()
+          }
+          .onChange(of: nearHistory) { _, _ in loadHistoryIfNeeded() }
+          .frame(height: height)
+          .offset(y: -top)
+        }
+        Group {
           if chat.origin == "subagent" {
-            VStack(spacing: 10) {
-              Button {
-                withAnimation(.easeOut(duration: 0.2)) {
-                  proxy.scrollTo("bottom", anchor: .bottom)
-                }
-              } label: {
-                Image(systemName: "arrow.down")
-                  .font(.subheadline.weight(.semibold))
-                  .foregroundStyle(.primary)
-                  .frame(width: 36, height: 36)
-                  .background(.regularMaterial, in: Circle())
-                  .overlay(Circle().stroke(Color(.separator).opacity(0.32), lineWidth: 0.6))
-                  .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-              }
-              .buttonStyle(.plain)
-              .accessibilityLabel("回到最新消息")
-              Label("子代理会话为只读，暂不支持直接发送消息", systemImage: "lock.fill")
-                .font(.caption).foregroundStyle(.secondary)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color(.separator).opacity(0.35), lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
-            }
-            .padding(.horizontal, 14).padding(.bottom, 6)
+            Label("子代理会话为只读，暂不支持直接发送消息", systemImage: "lock.fill")
+              .font(.caption).foregroundStyle(.secondary)
+              .padding(.horizontal, 16).padding(.vertical, 10)
+              .background(.regularMaterial, in: Capsule())
+              .overlay(Capsule().stroke(Color(.separator).opacity(0.35), lineWidth: 0.75))
+              .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
+              .padding(.horizontal, 14).padding(.bottom, 6)
           } else {
-            Composer(
-              model: live,
-              onScrollToBottom: {
-                withAnimation(.easeOut(duration: 0.2)) {
-                  proxy.scrollTo("bottom", anchor: .bottom)
-                }
-              })
+            Composer(model: live)
           }
         }
-        .refreshable {
-          if loaded && live.history.cursor != nil && !busy {
-            await load(proxy, anchor: anchorID(from: entries), isAuto: false)
-          }
-        }
-        .overlay {
-          if !loaded && busy {
-            ProgressView()
-          } else if let downloadingFileName {
-            FileDownloadOverlay(fileName: downloadingFileName) {
-              downloadTask?.cancel()
-              downloadTask = nil
-              self.downloadingFileName = nil
+        .overlay(alignment: .top) {
+          if loaded && !nearBottom {
+            Button {
+              withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo("bottom", anchor: .top)
+              }
+            } label: {
+              Image(systemName: "arrow.down")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 36, height: 36)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().stroke(Color(.separator).opacity(0.32), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("回到最新消息")
+            .offset(y: -46)
           }
         }
-        .task { if !loaded { await load(proxy, anchor: nil, isAuto: false) } }
-        .task(id: loaded && phase == .active) {
-          if loaded && phase == .active { await live.listen() }
+      }
+      .overlay {
+        if !loaded && busy {
+          ProgressView()
+        } else if let downloadingFileName {
+          FileDownloadOverlay(fileName: downloadingFileName) {
+            downloadTask?.cancel()
+            downloadTask = nil
+            self.downloadingFileName = nil
+          }
         }
-        .onChange(of: live.change) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+      }
+      .task { if !loaded { await load() } }
+      .task(id: loaded && phase == .active) {
+        if loaded && phase == .active { await live.listen() }
+      }
+      .onChange(of: live.pending) { _, pending in
+        if !pending.isEmpty { proxy.scrollTo("bottom", anchor: .top) }
+      }
     }
     .environment(\.openHostFile) { path in
       openFile(path)
@@ -433,18 +468,45 @@ struct Transcript: View {
             Text(chat.label)
               .font(.subheadline.weight(.semibold))
               .lineLimit(1)
-            Text("\(hostName) · \(workspaceName)")
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
+            HStack(spacing: 4) {
+              if let connection {
+                Image(systemName: connection.activeEndpoint.kind.systemImage)
+                  .font(.system(size: 9, weight: .semibold))
+                  .foregroundStyle(connection.state == .online ? Color.secondary : Color.orange)
+                  .accessibilityLabel(connection.routeBadgeSummary)
+              }
+              Text("\(hostName) · \(workspaceName)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
           }
           Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
-    .toolbarBackground(.regularMaterial, for: .navigationBar)
-    .toolbarBackground(.visible, for: .navigationBar)
+    .toolbarBackground(.hidden, for: .navigationBar)
+    .overlay(alignment: .top) {
+      GeometryReader { geometry in
+        let top = geometry.safeAreaInsets.top
+        Rectangle()
+          .fill(.thinMaterial)
+          .frame(height: top + 32)
+          .mask {
+            LinearGradient(
+              stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black.opacity(0.85), location: 0.45),
+                .init(color: .black.opacity(0.45), location: 0.72),
+                .init(color: .clear, location: 1),
+              ], startPoint: .top, endPoint: .bottom)
+          }
+          .offset(y: -top)
+      }
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+    }
   }
 
   @ViewBuilder
@@ -453,7 +515,7 @@ struct Transcript: View {
     case .user(let item):
       UserBubble(text: item.content.isEmpty ? "非文本消息" : item.content, caption: nil)
     case .processGroup(let group):
-      ProcessGroupView(group: group, client: client, chat: chat)
+      ProcessGroupView(group: group, client: activeClient, chat: chat)
     case .assistant(let item):
       MarkdownText(source: item.content)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -473,7 +535,14 @@ struct Transcript: View {
         downloadTask = nil
       }
       do {
-        let downloaded = try await client.downloadFile(in: chat, path: remotePath)
+        let downloaded: DownloadedFile
+        if let connection {
+          downloaded = try await connection.performRead {
+            try await $0.downloadFile(in: chat, path: remotePath)
+          }
+        } else {
+          downloaded = try await client.downloadFile(in: chat, path: remotePath)
+        }
         guard !Task.isCancelled else {
           try? FileManager.default.removeItem(at: downloaded.localURL.deletingLastPathComponent())
           return
@@ -495,33 +564,78 @@ struct Transcript: View {
     }
   }
 
-  private func load(_ proxy: ScrollViewProxy, anchor: String?, isAuto: Bool) async {
-    guard !busy else { return }
-    let requestCursor = live.history.cursor
+  // Consume one pull even if the next page still fits inside the preload zone.
+  private func loadHistoryIfNeeded() {
+    guard pullArmed, nearHistory else { return }
+    pullArmed = false
+    guard loaded, !busy, error == nil, live.history.cursor != nil else { return }
+    Task { await load() }
+  }
+
+  private func fetchPage(before cursor: Int?) async throws -> MessagePage {
+    if let connection {
+      return try await connection.performRead {
+        try await $0.messages(chat, before: cursor)
+      }
+    }
+    return try await client.messages(chat, before: cursor)
+  }
+
+  private func load() async {
+    guard !busy, !loaded || live.history.cursor != nil else { return }
     busy = true
-    autoLoadReady = false
     error = nil
-    if isAuto { lastAttemptedCursor = requestCursor }
     defer { busy = false }
     do {
-      let page = try await client.messages(chat, before: requestCursor)
-      let hadPrevious = loaded
-      live.history.prepend(page)
-      loaded = true
-      if hadPrevious { didLoadOlder = true }
-      if live.history.cursor != requestCursor {
-        lastAttemptedCursor = nil
+      if !loaded {
+        let first = try await fetchPage(before: nil)
+        live.history.prepend(first)
+        loaded = true
+        return
       }
-      await Task.yield()
-      if let anchor {
-        proxy.scrollTo(anchor, anchor: .top)
-      } else {
-        proxy.scrollTo("bottom", anchor: .bottom)
+
+      let start = ContinuousClock.now
+      var batch = HistoryBatch(live.history)
+      let first = try await fetchPage(before: batch.cursor)
+      batch.append(first)
+      // Commit successful pages once, even when a later request needs a retry.
+      defer {
+        live.history.prepend(batch)
+        didLoadOlder = true
       }
-      try? await Task.sleep(for: .milliseconds(250))
-      autoLoadReady = true
+      while batch.shouldContinue(elapsed: start.duration(to: .now)) {
+        try Task.checkCancellation()
+        let page = try await fetchPage(before: batch.cursor)
+        batch.append(page)
+      }
     } catch RelayError.http(let code) { error = "主机暂时无法读取这段历史（\(code)）" } catch {
       self.error = "无法加载消息，请检查连接。"
+    }
+  }
+}
+
+private struct HistoryEdges: ViewModifier {
+  @Binding var nearHistory: Bool
+
+  func body(content: Content) -> some View {
+    if #available(iOS 18, *) {
+      edges(content).onScrollGeometryChange(for: Bool.self) { geometry in
+        // The inverted scroll view places the oldest messages at maxY.
+        geometry.contentSize.height - geometry.visibleRect.maxY <= geometry.visibleRect.height * 1.5
+      } action: { _, near in
+        nearHistory = near
+      }
+    } else {
+      content
+    }
+  }
+
+  @ViewBuilder
+  private func edges(_ content: Content) -> some View {
+    if #available(iOS 26, *) {
+      content.scrollEdgeEffectHidden()
+    } else {
+      content
     }
   }
 }
@@ -644,7 +758,7 @@ private struct ProcessGroupView: View {
           if group.hasError {
             Image(systemName: "exclamationmark.circle.fill")
               .font(.caption2).foregroundStyle(.red)
-          } else if group.toolCount == 1, group.thinkCount == 0, group.outputCount == 0,
+          } else if !group.isPartial, group.toolCount == 1, group.thinkCount == 0, group.outputCount == 0,
             group.recordCount == 0, group.singleToolState == "ok"
           {
             Image(systemName: "checkmark.circle.fill")

@@ -115,6 +115,38 @@ public struct MessagePage: Decodable, Sendable {
   public let hasMore: Bool
 }
 
+/// Accumulate older rows separately so live refreshes can continue during a pull.
+public struct HistoryBatch {
+  public private(set) var cursor: Int?
+  fileprivate var items: [ChatMessage] = []
+  private var seen: Set<String>
+  private var pages = 0
+
+  public init(_ history: History) {
+    cursor = history.cursor
+    seen = Set(history.messages.map(\.id))
+  }
+
+  public mutating func append(_ page: MessagePage) {
+    let older = page.items.filter { seen.insert($0.id).inserted }
+    items.insert(contentsOf: older, at: 0)
+    pages += 1
+    cursor = page.nextCursor(before: cursor)
+  }
+
+  public func shouldContinue(elapsed: Duration) -> Bool {
+    cursor != nil && pages < 5 && elapsed < .seconds(3)
+      && !items.contains { $0.role == "user" }
+  }
+}
+
+private extension MessagePage {
+  func nextCursor(before current: Int?) -> Int? {
+    guard hasMore, let oldestSeq, oldestSeq > 0, oldestSeq < (current ?? Int.max) else { return nil }
+    return oldestSeq
+  }
+}
+
 public struct History: Sendable {
   public private(set) var messages: [ChatMessage] = []
   public private(set) var cursor: Int?
@@ -127,11 +159,13 @@ public struct History: Sendable {
   public mutating func prepend(_ page: MessagePage) {
     var seen = Set(messages.map(\.id))
     messages.insert(contentsOf: page.items.filter { seen.insert($0.id).inserted }, at: 0)
-    if page.hasMore, let next = page.oldestSeq, next > 0, next < (cursor ?? Int.max) {
-      cursor = next
-    } else {
-      cursor = nil
-    }
+    cursor = page.nextCursor(before: cursor)
+  }
+
+  public mutating func prepend(_ batch: HistoryBatch) {
+    let existing = Set(messages.map(\.id))
+    messages.insert(contentsOf: batch.items.filter { !existing.contains($0.id) }, at: 0)
+    cursor = batch.cursor
   }
 }
 
@@ -173,7 +207,7 @@ extension MobileClient {
     return filterSessions(items, in: workspace, known: known)
   }
   public func messages(_ chat: Conversation, before: Int? = nil) async throws -> MessagePage {
-    var q = [URLQueryItem(name: "sessionId", value: chat.id), .init(name: "limit", value: "40")]
+    var q = [URLQueryItem(name: "sessionId", value: chat.id), .init(name: "limit", value: before == nil ? "40" : "100")]
     if chat.origin == "subagent", let parent = chat.parentSessionId {
       struct Directory: Decodable {
         struct Entry: Decodable { let id, mode: String }

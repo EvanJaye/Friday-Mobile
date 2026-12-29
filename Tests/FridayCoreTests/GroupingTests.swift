@@ -253,3 +253,98 @@ private func makeConversation(_ dict: [String: Any]) throws -> Conversation {
   }
   #expect(ToolRunSummary.describe(calls) == "已浏览 1 个文件，执行了 2 次搜索")
 }
+
+@Test func prependingEarlierToolsPreservesProcessIdentity() throws {
+  let user = try makeMessage(["id": "u", "role": "user", "text": "检查", "seq": 1])
+  let tools = try [2, 3].map { seq in
+    try makeMessage([
+      "id": "t\(seq)", "role": "assistant", "seq": seq,
+      "blocks": [["type": "tool-call", "callId": "c\(seq)", "name": "read", "state": "ok"]],
+    ])
+  }
+  let answer = try makeMessage(["id": "a", "role": "assistant", "text": "完成", "seq": 4])
+  let before = TranscriptGrouping.group([tools[1], answer])
+  let after = TranscriptGrouping.group([user] + tools + [answer])
+  #expect(before.map(\.id) == after.suffix(2).map(\.id))
+  guard case .processGroup(let group) = after[1] else {
+    Issue.record("Expected merged tool group")
+    return
+  }
+  #expect(group.toolCount == 2)
+  #expect(!group.defaultExpanded)
+}
+
+@Test func historyBatchStopsAtNewQuestionAndPreservesLiveTail() throws {
+  let tool = try makeMessage(["id": "t", "role": "assistant", "blocks": [
+    ["type": "tool-call", "callId": "c", "name": "read"]
+  ]])
+  let reply = try makeMessage(["id": "a", "role": "assistant", "text": "完成"])
+  let user = try makeMessage(["id": "u", "role": "user", "text": "检查"])
+  var history = History()
+  history.prepend(MessagePage(lastSeq: nil, items: [tool, reply], oldestSeq: 300, hasMore: true))
+  guard case .processGroup(let partial) = TranscriptGrouping.group(
+    history.messages, hasEarlier: true)[0] else { Issue.record("Missing process group"); return }
+  #expect(partial.headerText == "查看执行过程")
+  #expect(partial.compactSummaryText == "查看执行过程")
+  var batch = HistoryBatch(history)
+  batch.append(MessagePage(lastSeq: nil, items: [tool], oldestSeq: 200, hasMore: true))
+  #expect(batch.shouldContinue(elapsed: .seconds(1)))
+  #expect(!batch.shouldContinue(elapsed: .seconds(3)))
+  #expect(history.cursor == 300)
+  batch.append(MessagePage(lastSeq: nil, items: [user], oldestSeq: 100, hasMore: true))
+  #expect(!batch.shouldContinue(elapsed: .zero))
+  history.refresh(MessagePage(lastSeq: nil, items: [try makeMessage(["id": "new", "role": "user"])],
+                              oldestSeq: nil, hasMore: false))
+  history.prepend(batch)
+  #expect(history.messages.map(\.id) == ["u", "t", "a", "new"])
+  #expect(history.cursor == 100)
+  guard case .processGroup(let full) = TranscriptGrouping.group(
+    history.messages, hasEarlier: true)[1] else { Issue.record("Missing full group"); return }
+  #expect(full.id == partial.id)
+  #expect(full.headerText.contains("调用 1 次工具"))
+}
+
+@Test func historyBatchLimitsEmptyPagesAndStopsOnStalledCursor() {
+  var history = History()
+  history.prepend(MessagePage(lastSeq: nil, items: [], oldestSeq: 600, hasMore: true))
+  var batch = HistoryBatch(history)
+  for index in 1...5 {
+    batch.append(MessagePage(lastSeq: nil, items: [], oldestSeq: 600 - index, hasMore: true))
+    #expect(batch.shouldContinue(elapsed: .zero) == (index < 5))
+  }
+  var stalled = HistoryBatch(history)
+  stalled.append(MessagePage(lastSeq: nil, items: [], oldestSeq: 600, hasMore: true))
+  #expect(!stalled.shouldContinue(elapsed: .zero))
+}
+
+@Test func longToolTurnPublishesOnlyTheCompletedCount() throws {
+  let tools = try (1...36).map { i in
+    try makeMessage([
+      "id": "t\(i)", "seq": i, "role": "assistant",
+      "blocks": [["type": "tool-call", "callId": "c\(i)", "name": "read"]],
+    ])
+  }
+  let reply = try makeMessage(["id": "a", "role": "assistant", "text": "完成", "seq": 37])
+  let question = try makeMessage(["id": "u", "role": "user", "text": "检查"])
+  var history = History()
+  history.prepend(MessagePage(
+    lastSeq: nil, items: Array(tools.suffix(10)) + [reply], oldestSeq: 27, hasMore: true))
+  var batch = HistoryBatch(history)
+  for range in [17..<26, 8..<17, 0..<8] {
+    batch.append(MessagePage(
+      lastSeq: nil, items: Array(tools[range]), oldestSeq: range.lowerBound + 1, hasMore: true))
+    #expect(batch.shouldContinue(elapsed: .seconds(1)))
+    #expect(history.messages.count == 11)
+  }
+  batch.append(MessagePage(lastSeq: nil, items: [question], oldestSeq: 0, hasMore: false))
+  #expect(!batch.shouldContinue(elapsed: .seconds(1)))
+  history.prepend(batch)
+  let entries = TranscriptGrouping.group(history.messages)
+  #expect(entries.count == 3)
+  guard case .processGroup(let group) = entries[1] else {
+    Issue.record("Expected one merged process group")
+    return
+  }
+  #expect(group.headerText == "调用 36 次工具")
+  #expect(history.cursor == nil)
+}

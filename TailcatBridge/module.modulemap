@@ -1,0 +1,4 @@
+module CTailcatBridge {
+  header "libtailcatbridge.h"
+  export *
+}

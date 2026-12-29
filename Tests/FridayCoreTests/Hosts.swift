@@ -13,8 +13,9 @@ import Testing
   #expect(parsed.name == "Mac & Mini")
   #expect(
     parsed.endpoints.map(\.absoluteString) == [
-      "https://relay.example.com", "http://192.168.1.1:51887",
+      "http://192.168.1.1:51887", "https://relay.example.com",
     ])
+  #expect(parsed.candidates.map(\.kind) == [.lan, .relay])
   #expect(throws: (any Error).self) {
     try Invite(json.replacingOccurrences(of: ticket, with: "short"))
   }

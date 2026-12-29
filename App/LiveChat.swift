@@ -23,8 +23,10 @@ struct ChatNotice: Equatable {
 
 @Observable @MainActor
 final class LiveChat {
-  let client: MobileClient
+  private let baseClient: MobileClient
+  let connection: HostConnection?
   let chat: Conversation
+  var client: MobileClient { connection?.client ?? baseClient }
   var draft = ""
   var pending = ""
   var answer = ""
@@ -35,25 +37,37 @@ final class LiveChat {
   var notice: ChatNotice?
   var cards: [Approval] = []
   var history = History()
-  var change = 0
   var cursor: Int?
   private var handledApprovalID: String?
-  init(client: MobileClient, chat: Conversation) {
-    self.client = client
+  init(client: MobileClient, chat: Conversation, connection: HostConnection? = nil) {
+    self.baseClient = client
+    self.connection = connection
     self.chat = chat
     running = chat.running == true
   }
   func listen() async {
     guard chat.origin != "subagent" else { return }
     while !Task.isCancelled {
+      let attemptEndpoint = connection?.activeEndpoint
       do {
         if !connected {
-          let page = try await client.messages(chat)
-          try Task.checkCancellation()
+          let page: MessagePage
+          let list: SessionList
+          if let connection {
+            page = try await connection.performRead { try await $0.messages(chat) }
+            try Task.checkCancellation()
+            list = try await connection.performRead {
+              try await $0.request(
+                "sessions", query: [.init(name: "fresh", value: "1")], as: SessionList.self)
+            }
+          } else {
+            page = try await baseClient.messages(chat)
+            try Task.checkCancellation()
+            list = try await baseClient.request(
+              "sessions", query: [.init(name: "fresh", value: "1")], as: SessionList.self)
+          }
           history.refresh(page)
           cursor = page.lastSeq
-          let list = try await client.request(
-            "sessions", query: [.init(name: "fresh", value: "1")], as: SessionList.self)
           running = list.items.first { $0.id == chat.id }?.running == true
           if !running {
             pending = ""
@@ -61,16 +75,22 @@ final class LiveChat {
             stopping = false
           }
         }
-        try await client.stream(sessionID: chat.id, lastSeq: cursor) { [self] data in
+        let streamClient = connection?.client ?? baseClient
+        let activeStreamEndpoint = connection?.activeEndpoint ?? attemptEndpoint
+        try await streamClient.stream(sessionID: chat.id, lastSeq: cursor) { [self] data in
           try Task.checkCancellation()
           let event = try ChatEvent(data: data, sessionID: chat.id)
           try await consume(event)
           return true
         }
+        _ = activeStreamEndpoint
       } catch {
         connected = false
         cards = []
         if Task.isCancelled { return }
+        if let connection, let failed = connection.activeEndpoint as RouteEndpoint? {
+          await connection.noteFailure(error, failedEndpoint: failed)
+        }
         do { try await Task.sleep(for: .seconds(3)) } catch { return }
       }
     }
@@ -115,7 +135,6 @@ final class LiveChat {
       }
     case .other: return
     }
-    change += 1
   }
   func send() async {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,9 +144,12 @@ final class LiveChat {
     pending = text
     draft = ""
     running = true
-    change += 1
     defer { writing = false }
+    let attemptEndpoint = connection?.activeEndpoint
     do { try await client.send(text, to: chat.id) } catch {
+      if let connection, let failed = attemptEndpoint {
+        await connection.noteFailure(error, failedEndpoint: failed)
+      }
       draft = text
       pending = ""
       running = false
@@ -138,7 +160,11 @@ final class LiveChat {
     guard running, !writing, !stopping else { return }
     stopping = true
     notice = nil
+    let attemptEndpoint = connection?.activeEndpoint
     do { try await client.stop(chat.id) } catch {
+      if let connection, let failed = attemptEndpoint {
+        await connection.noteFailure(error, failedEndpoint: failed)
+      }
       stopping = false
       notice = .init(kind: .warning, text: "未确认停止结果，请检查电脑上的任务。")
     }
@@ -166,7 +192,6 @@ final class LiveChat {
 
 struct Composer: View {
   @Bindable var model: LiveChat
-  var onScrollToBottom: (() -> Void)? = nil
   @State private var confirming: Approval?
   var body: some View {
     VStack(spacing: 10) {
@@ -237,19 +262,6 @@ struct Composer: View {
         .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(.orange.opacity(0.28), lineWidth: 1))
-      }
-      if let onScrollToBottom {
-        Button(action: onScrollToBottom) {
-          Image(systemName: "arrow.down")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .frame(width: 36, height: 36)
-            .background(.regularMaterial, in: Circle())
-            .overlay(Circle().stroke(Color(.separator).opacity(0.32), lineWidth: 0.6))
-            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("回到最新消息")
       }
       HStack(alignment: .bottom, spacing: 6) {
         TextField(

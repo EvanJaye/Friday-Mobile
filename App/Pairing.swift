@@ -8,7 +8,8 @@ struct Pairing: View {
   @State private var scanning = false
   @State private var input = ""
   @State private var invite: Invite?
-  @State private var endpoint: URL?
+  @State private var selectedEndpoint: RouteEndpoint?
+  @State private var statusText = ""
   @State private var message = ""
   @State private var busy = false
   let existing: Set<String>
@@ -21,16 +22,65 @@ struct Pairing: View {
           Section("确认电脑") {
             LabeledContent("名称", value: invite.name)
             LabeledContent("实例", value: invite.id).font(.caption.monospaced())
-            Picker("连接地址", selection: $endpoint) {
-              ForEach(invite.endpoints, id: \.self) { url in
-                Text(url.absoluteString).tag(Optional(url))
-              }
-            }.pickerStyle(.inline)
           }
           Section {
-            Button(busy ? "正在连接…" : "确认配对") { Task { await connect(invite) } }
+            ForEach(invite.candidates) { candidate in
+              let isSelected = selectedEndpoint?.id == candidate.id
+              Button {
+                selectedEndpoint = candidate
+              } label: {
+                HStack(spacing: 12) {
+                  Image(systemName: candidate.kind.systemImage)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(isSelected ? .indigo : .secondary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                      (isSelected ? Color.indigo : Color.secondary).opacity(0.12),
+                      in: RoundedRectangle(cornerRadius: 8))
+                  VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                      Text(candidate.kind.label)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                      if candidate.id == invite.candidates.first?.id {
+                        Text("推荐")
+                          .font(.caption2.weight(.medium))
+                          .foregroundStyle(.indigo)
+                          .padding(.horizontal, 6)
+                          .padding(.vertical, 1)
+                          .background(Color.indigo.opacity(0.1), in: Capsule())
+                      }
+                    }
+                    Text(candidate.hostDisplay)
+                      .font(.caption.monospaced())
+                      .foregroundStyle(.secondary)
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                  }
+                  Spacer(minLength: 8)
+                  if isSelected {
+                    Image(systemName: "checkmark")
+                      .font(.subheadline.weight(.semibold))
+                      .foregroundStyle(.indigo)
+                  }
+                }
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+          } header: {
+            Text("候选地址 · \(invite.candidates.count) 条")
+          } footer: {
+            Text("配对后会保存全部候选地址。以后在同一 Wi-Fi 下优先走局域网，离开后自动回退中转。")
+          }
+          Section {
+            Button(busy ? (statusText.isEmpty ? "正在连接…" : statusText) : "确认配对") {
+              Task { await connect(invite) }
+            }
             Button("重新扫描") {
               self.invite = nil
+              selectedEndpoint = nil
+              statusText = ""
               message = ""
             }
           } footer: {
@@ -68,6 +118,7 @@ struct Pairing: View {
         }
     }.interactiveDismissDisabled(busy)
   }
+
   private func scan() async {
     guard DataScannerViewController.isSupported, await AVCaptureDevice.requestAccess(for: .video),
       DataScannerViewController.isAvailable
@@ -77,6 +128,7 @@ struct Pairing: View {
     }
     scanning = true
   }
+
   private func parse(_ raw: String) {
     input = ""
     guard let parsed = try? Invite(raw) else {
@@ -88,22 +140,42 @@ struct Pairing: View {
       return
     }
     message = ""
-    endpoint = parsed.endpoints.first
+    statusText = ""
+    selectedEndpoint = parsed.candidates.first
     invite = parsed
   }
+
   private func connect(_ invite: Invite) async {
-    guard let endpoint, !busy else { return }
+    guard let primary = selectedEndpoint, !busy else { return }
     busy = true
-    defer { busy = false }
-    do {
-      let host = try await invite.pair(at: endpoint)
-      do { try save(host) } catch {
-        try? await host.client.revoke()
-        message = "无法保存到钥匙串，请解锁设备后重试。"
+    message = ""
+    defer {
+      busy = false
+      statusText = ""
+    }
+
+    let order = [primary] + invite.candidates.filter { $0.id != primary.id }
+    var lastError: Error?
+    for (index, candidate) in order.enumerated() {
+      statusText = index == 0 ? "正在连接\(candidate.kind.label)…" : "正在回退尝试\(candidate.kind.label)…"
+      do {
+        let host = try await invite.pair(at: candidate.url)
+        do { try save(host) } catch {
+          try? await host.client.revoke()
+          message = "无法保存到钥匙串，请解锁设备后重试。"
+          return
+        }
+        dismiss()
         return
+      } catch {
+        lastError = error
+        if !RouteSelector.shouldFailover(for: error) {
+          break
+        }
       }
-      dismiss()
-    } catch { message = "配对失败，请检查地址、电脑在线状态和二维码有效期。" }
+    }
+    _ = lastError
+    message = "配对失败，请检查地址、电脑在线状态和二维码有效期。"
   }
 }
 

@@ -28,3 +28,7 @@ project.xcworkspace/xcshareddata/swiftpm/
 # Local secrets / environment
 .env
 .env.*
+
+# Embedded Go tailcat build outputs (rebuild with TailcatBridge/Makefile)
+TailcatBridge/build/
+TailcatBridge/CTailcatBridge.xcframework/

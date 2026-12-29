@@ -193,6 +193,7 @@ public struct ProcessGroup: Identifiable, Sendable {
   public let durationSeconds: Int?
   public let time: Double?
   public let defaultExpanded: Bool
+  public let isPartial: Bool
 
   /// Turn-level GPT-style duration label when timestamps span at least 1 second.
   public var durationLabel: String? {
@@ -202,6 +203,7 @@ public struct ProcessGroup: Identifiable, Sendable {
 
   /// Primary outer header label: duration first when known, otherwise concise summary.
   public var headerText: String {
+    if isPartial { return "查看执行过程" }
     if let durationLabel { return durationLabel }
     return summaryText
   }
@@ -220,6 +222,7 @@ public struct ProcessGroup: Identifiable, Sendable {
   }
 
   public var compactSummaryText: String {
+    if isPartial { return "查看执行过程" }
     var parts: [String] = []
     if thinkCount > 0 { parts.append("思考×\(thinkCount)") }
     if toolCount > 0 { parts.append("工具×\(toolCount)") }
@@ -230,7 +233,7 @@ public struct ProcessGroup: Identifiable, Sendable {
 }
 
 public enum TranscriptGrouping {
-  public static func group(_ messages: [ChatMessage], isLiveRunning: Bool = false)
+  public static func group(_ messages: [ChatMessage], isLiveRunning: Bool = false, hasEarlier: Bool = false)
     -> [TranscriptEntry]
   {
     var result: [TranscriptEntry] = []
@@ -242,7 +245,8 @@ public enum TranscriptGrouping {
       let turnEntries = buildTurn(
         items: currentTurnItems,
         opener: currentOpener,
-        isLatestOpenTurn: !hasSubsequentUser && isLiveRunning)
+        isLatestOpenTurn: !hasSubsequentUser && isLiveRunning,
+        isPartial: hasEarlier && currentOpener == nil)
       result.append(contentsOf: turnEntries)
       currentTurnItems = []
       currentOpener = nil
@@ -272,7 +276,7 @@ public enum TranscriptGrouping {
   }
 
   private static func buildTurn(
-    items: [ChatMessage], opener: ChatMessage?, isLatestOpenTurn: Bool
+    items: [ChatMessage], opener: ChatMessage?, isLatestOpenTurn: Bool, isPartial: Bool
   ) -> [TranscriptEntry] {
     var trailingStandalone: [ChatMessage] = []
     var body = items
@@ -381,7 +385,9 @@ public enum TranscriptGrouping {
     var recordCount = 0
     var hasError = false
     var firstSingleTool: ToolInvocation?
-    let groupID = "proc:" + (opener?.id ?? processMessages.first?.id ?? finalAnswer?.id ?? UUID().uuidString)
+    // Prepending a page can reveal the opener, but the end of the turn stays put.
+    guard let turnID = items.last?.id ?? opener?.id else { return [] }
+    let groupID = "proc:" + turnID
 
     func flushTools() {
       guard !pendingTools.isEmpty else { return }
@@ -454,7 +460,8 @@ public enum TranscriptGrouping {
             singleToolState: toolCounter == 1 ? firstSingleTool?.state : nil,
             durationSeconds: durationSeconds,
             time: groupTime,
-            defaultExpanded: defaultExpanded)))
+            defaultExpanded: defaultExpanded,
+            isPartial: isPartial)))
     }
 
     if let finalAnswer {
