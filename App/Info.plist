@@ -30,7 +30,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>扫描你电脑上的 Friday 配对二维码。</string>
+	<string>扫描你电脑上的 Friday 配对二维码，或拍摄照片作为消息附件发送。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接局域网中的 Friday 主机与中转。</string>
 	<key>UIApplicationSceneManifest</key>

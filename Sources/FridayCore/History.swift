@@ -96,6 +96,8 @@ public struct ChatMessage: Decodable, Sendable, Identifiable {
   public let role, kind, text: String?
   public let state, status, summary, message, name: String?
   public let blocks: [Block]?
+  public let images: [MessageImage]?
+  public let unavailableImages: [UnavailableImage]?
   public let turnProcess: TurnProcess?
   public let time: Double?
   public var content: String {

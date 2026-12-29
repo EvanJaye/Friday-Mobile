@@ -348,3 +348,129 @@ private func makeConversation(_ dict: [String: Any]) throws -> Conversation {
   #expect(group.headerText == "调用 36 次工具")
   #expect(history.cursor == nil)
 }
+
+@Test func longConsecutiveThinkingAndToolsFoldDuringLiveTurn() throws {
+  let messages = [
+    try makeMessage([
+      "id": "u1",
+      "role": "user",
+      "text": "查看 antigravity 状态",
+      "seq": 1,
+      "turnProcess": [
+        "count": 4,
+        "steps": [
+          ["kind": "think", "seq": 11, "index": 0, "summary": "Check server log"],
+          ["kind": "think", "seq": 13, "index": 0, "summary": "Inspect gemini dir"],
+          ["kind": "think", "seq": 15, "index": 0, "summary": "Inspect conv dirs"],
+          ["kind": "think", "seq": 17, "index": 0, "summary": "List brain dir"],
+        ],
+      ],
+    ]),
+    try makeMessage(["id": "n1", "role": "assistant", "seq": 2, "text": "我先看下运行状态。"]),
+    try makeMessage([
+      "id": "t1", "role": "assistant", "seq": 3,
+      "blocks": [["type": "tool-call", "callId": "c1", "name": "skill", "state": "error"]],
+    ]),
+    try makeMessage(["id": "n2", "role": "assistant", "seq": 4, "text": "桌面已锁定，改用进程方式查看。"]),
+    try makeMessage([
+      "id": "t2", "role": "assistant", "seq": 5,
+      "blocks": [
+        ["type": "tool-call", "callId": "c2", "name": "bash", "state": "ok"],
+        ["type": "tool-call", "callId": "c3", "name": "bash", "state": "ok"],
+      ],
+    ]),
+    try makeMessage([
+      "id": "t3", "role": "assistant", "seq": 12,
+      "blocks": [["type": "tool-call", "callId": "c4", "name": "bash", "state": "ok"]],
+    ]),
+    try makeMessage([
+      "id": "t4", "role": "assistant", "seq": 14,
+      "blocks": [["type": "tool-call", "callId": "c5", "name": "bash", "state": "ok"]],
+    ]),
+    try makeMessage([
+      "id": "t5", "role": "assistant", "seq": 16,
+      "blocks": [["type": "tool-call", "callId": "c6", "name": "bash", "state": "error"]],
+    ]),
+    try makeMessage([
+      "id": "t6", "role": "assistant", "seq": 18,
+      "blocks": [["type": "tool-call", "callId": "c7", "name": "bash", "state": "running"]],
+    ]),
+  ]
+
+  let liveEntries = TranscriptGrouping.group(messages, isLiveRunning: true)
+  guard case .processGroup(let group) = liveEntries[1] else {
+    Issue.record("Expected process group")
+    return
+  }
+  #expect(group.isLive == true)
+  #expect(group.defaultExpanded == true)
+  #expect(group.hasTrailingActiveFold == true)
+
+  let display = group.displayItems()
+  // note1, tools([c1]), note2, foldedActivity(tools2 + 4x(think + tool))
+  #expect(display.count == 4)
+  guard case .entry(.note(_, let firstNote, _)) = display[0],
+    case .entry(.tools) = display[1],
+    case .entry(.note(_, let secondNote, _)) = display[2],
+    case .foldedActivity(let fold) = display[3]
+  else {
+    Issue.record("Expected two notes preserved and trailing run folded")
+    return
+  }
+  #expect(firstNote.contains("运行状态"))
+  #expect(secondNote.contains("桌面已锁定"))
+  #expect(fold.isActive == true)
+  #expect(fold.titleText == "正在思考中…")
+  #expect(fold.thinkCount == 4)
+  #expect(fold.toolCount == 6)
+  #expect(fold.hasError == true)
+  #expect(fold.entries.count == 9)
+
+  // Finished turn marks the fold inactive so UI stops showing a spinner.
+  let finished = messages + [
+    try makeMessage(["id": "final", "role": "assistant", "seq": 30, "text": "查完了。"])
+  ]
+  guard case .processGroup(let doneGroup) = TranscriptGrouping.group(finished, isLiveRunning: false)[1]
+  else {
+    Issue.record("Expected finished process group")
+    return
+  }
+  #expect(doneGroup.isLive == false)
+  #expect(doneGroup.hasTrailingActiveFold == false)
+  if case .foldedActivity(let doneFold) = doneGroup.displayItems().last {
+    #expect(doneFold.isActive == false)
+    #expect(doneFold.titleText == "已思考并执行")
+  } else {
+    Issue.record("Expected inactive folded activity in finished group")
+  }
+}
+
+@Test func shortActivityRunBelowThresholdStaysExpanded() throws {
+  let messages = [
+    try makeMessage([
+      "id": "u1", "role": "user", "text": "查一下", "seq": 1,
+      "turnProcess": [
+        "count": 2,
+        "steps": [
+          ["kind": "think", "seq": 2, "index": 0, "summary": "分析"],
+          ["kind": "think", "seq": 4, "index": 0, "summary": "核实"],
+        ],
+      ],
+    ]),
+    try makeMessage([
+      "id": "t1", "role": "assistant", "seq": 3,
+      "blocks": [["type": "tool-call", "callId": "c1", "name": "read", "state": "ok"]],
+    ]),
+  ]
+  guard case .processGroup(let group) = TranscriptGrouping.group(messages, isLiveRunning: true)[1]
+  else {
+    Issue.record("Expected process group")
+    return
+  }
+  // 3 entries (think, tool, think) < default threshold (4)
+  #expect(group.entries.count == 3)
+  #expect(group.hasTrailingActiveFold == false)
+  let display = group.displayItems()
+  #expect(display.count == 3)
+  #expect(display.allSatisfy { if case .entry = $0 { return true } else { return false } })
+}

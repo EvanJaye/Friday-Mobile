@@ -73,12 +73,36 @@ extension MobileClient {
     guard result.ok && result.accepted else { throw RelayError.invalidEnvelope }
   }
   public func send(_ text: String, to id: String) async throws {
-    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    try await send(text, uploadedImages: [], to: id)
+  }
+  public func send(
+    _ text: String, uploadedImages: [UploadedImageRef], to id: String
+  ) async throws {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty || !uploadedImages.isEmpty else {
       throw RelayError.emptyMessage
+    }
+    var content: [[String: Any]] = []
+    for image in uploadedImages {
+      guard ImageAttachmentPolicy.allowedMediaTypes.contains(image.mediaType) else {
+        throw UploadError.invalidMediaType
+      }
+      var block: [String: Any] = [
+        "type": "image",
+        "mediaType": image.mediaType,
+        "uploadId": image.uploadId,
+      ]
+      if let name = image.name, !name.isEmpty {
+        block["name"] = name
+      }
+      content.append(block)
+    }
+    if !trimmed.isEmpty {
+      content.append(["type": "text", "text": text])
     }
     let body = try JSONSerialization.data(withJSONObject: [
       "sessionId": id, "clientMessageId": UUID().uuidString,
-      "content": [["type": "text", "text": text]],
+      "content": content,
     ])
     try await submit("session/send", body)
   }

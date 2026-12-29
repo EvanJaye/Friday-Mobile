@@ -26,9 +26,96 @@ import Testing
   let source = "# 标题\n> 引用\n- **列表**\n~~~swift\n" + code + "\n~~~"
   #expect(
     MarkdownBlock.parse(source) == [
-      .heading(1, "标题"), .quote(" 引用"), .line("• **列表**"), .code("swift", code),
+      .heading(1, "标题"),
+      .quote("引用"),
+      .listItem(indent: 0, marker: .bullet, text: "**列表**"),
+      .code("swift", code),
     ])
   #expect(Syntax.tokens(code).map(\.1) == [.keyword, .string, .comment, .keyword, .number])
+}
+
+@Test func markdownTableAndRichBlocks() {
+  let source = """
+    ### 一、类似的工具
+    | 工具 | 形态 | 对多端的支持 | 适合你吗 |
+    | :--- | :---: | ---: | --- |
+    | **OpenViking** | 中心化 `a | b` 服务 | 天然多端 \\| 离线重试 | 最贴合（[概览](https://example.com/very/long/path)） |
+    | memhub | 本地优先<br>同步 | Git/SSH | 值得借鉴 |
+
+    第一行说明。
+    第二行说明。
+
+    > 引用一
+    > 引用二
+
+    1. 第一项
+      - [x] 子任务已完成
+      - [ ] 子任务未完成
+
+    ---
+    """
+  let blocks = MarkdownBlock.parse(source)
+  #expect(blocks.count == 8)
+  guard case .heading(3, "一、类似的工具") = blocks[0],
+    case .table(let table) = blocks[1],
+    case .line("第一行说明。\n第二行说明。") = blocks[2],
+    case .quote("引用一\n引用二") = blocks[3],
+    case .listItem(indent: 0, marker: .ordered(1), text: "第一项") = blocks[4],
+    case .listItem(indent: 1, marker: .task(checked: true), text: "子任务已完成") = blocks[5],
+    case .listItem(indent: 1, marker: .task(checked: false), text: "子任务未完成") = blocks[6],
+    case .divider = blocks[7]
+  else {
+    Issue.record("Unexpected blocks: \(blocks)")
+    return
+  }
+  #expect(table.headers == ["工具", "形态", "对多端的支持", "适合你吗"])
+  #expect(table.alignments == [.leading, .center, .trailing, .leading])
+  #expect(table.rows.count == 2)
+  #expect(table.rows[0] == [
+    "**OpenViking**",
+    "中心化 `a | b` 服务",
+    "天然多端 | 离线重试",
+    "最贴合（[概览](https://example.com/very/long/path)）",
+  ])
+  #expect(table.rows[1] == ["memhub", "本地优先\n同步", "Git/SSH", "值得借鉴"])
+
+  // URL target must not inflate estimated column width.
+  let widths = table.suggestedColumnWidths()
+  #expect(widths.count == 4)
+  #expect(widths[0] < widths[2])
+  #expect(widths[3] < 216)
+}
+
+@Test func markdownRuleDoesNotTriggerTable() {
+  let source = "普通文本\n---\n下一段"
+  #expect(
+    MarkdownBlock.parse(source) == [
+      .line("普通文本"),
+      .divider,
+      .line("下一段"),
+    ])
+}
+
+@Test func markdownTableHandlesShortAndExtraCells() {
+  let source = """
+    A | B
+    --|--
+    only-one |
+    one | two | three
+    表格后的总结文字。
+    """
+  let blocks = MarkdownBlock.parse(source)
+  #expect(blocks.count == 2)
+  guard case .table(let table) = blocks[0],
+    case .line("表格后的总结文字。") = blocks[1]
+  else {
+    Issue.record("Expected table followed by summary paragraph, got: \(blocks)")
+    return
+  }
+  #expect(table.rows == [
+    ["only-one", ""],
+    ["one", "two | three"],
+  ])
 }
 
 @Test func toolCallStateDecoding() throws {

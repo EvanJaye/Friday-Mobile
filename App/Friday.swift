@@ -160,12 +160,18 @@ private struct HomeView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color(.separator).opacity(0.28), lineWidth: 0.6))
-                .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
+                .liquidGlass(in: Capsule(), interactive: true, fallbackShadowOpacity: 0.06)
               }
               .buttonStyle(.plain)
               .transition(.move(edge: .top).combined(with: .opacity))
+            }
+          }
+          .background {
+            if #unavailable(iOS 26) {
+              ProgressiveTopBlur()
+                .ignoresSafeArea(edges: .top)
+                .padding(.bottom, -18)
+                .allowsHitTesting(false)
             }
           }
         }
@@ -278,13 +284,11 @@ private struct HomeView: View {
       Menu {
         Section("切换电脑") {
           ForEach(hosts) { item in
-            let itemConn = connections[item.id]
-            let summary = itemConn?.routeBadgeSummary ?? "检查中"
             Button {
               selectedHostID = item.id
             } label: {
               HStack {
-                Text("\(item.name) · \(summary)")
+                Text(item.name)
                 if item.id == host.id {
                   Image(systemName: "checkmark")
                 }
@@ -328,9 +332,7 @@ private struct HomeView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color(.separator).opacity(0.28), lineWidth: 0.7))
-        .shadow(color: .black.opacity(0.06), radius: 10, y: 2)
+        .liquidGlass(in: Capsule(), interactive: true, fallbackShadowOpacity: 0.06)
       }
       .buttonStyle(.plain)
 
@@ -369,9 +371,7 @@ private struct HomeView: View {
       }
       .padding(.horizontal, 4)
       .frame(height: 40)
-      .background(.regularMaterial, in: Capsule())
-      .overlay(Capsule().stroke(Color(.separator).opacity(0.28), lineWidth: 0.7))
-      .shadow(color: .black.opacity(0.06), radius: 10, y: 2)
+      .liquidGlass(in: Capsule(), interactive: true, fallbackShadowOpacity: 0.06)
     }
     .padding(.horizontal, 16)
     .padding(.top, 6)
@@ -433,6 +433,7 @@ private struct HomeView: View {
     .refreshable {
       await reloadCurrentHost()
     }
+    .modifier(SoftScrollEdge(edges: .vertical))
   }
 
   @ViewBuilder
@@ -599,69 +600,65 @@ private struct HomeView: View {
   }
 
   private func bottomBar(host: Host, connection: HostConnection) -> some View {
-    HStack(spacing: 10) {
-      if searching {
-        HStack(spacing: 8) {
-          Image(systemName: "magnifyingglass")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-          TextField("搜索工作区或会话", text: $search)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .focused($searchFocused)
-          if !search.isEmpty {
-            Button {
-              search = ""
-            } label: {
-              Image(systemName: "xmark.circle.fill")
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
+    AdaptiveGlassContainer(spacing: 10) {
+      HStack(spacing: 10) {
+        if searching {
+          HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+            TextField("搜索工作区或会话", text: $search)
+              .textInputAutocapitalization(.never)
+              .autocorrectionDisabled()
+              .focused($searchFocused)
+            if !search.isEmpty {
+              Button {
+                search = ""
+              } label: {
+                Image(systemName: "xmark.circle.fill")
+                  .font(.subheadline)
+                  .foregroundStyle(.tertiary)
+              }
+              .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
           }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 46)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color(.separator).opacity(0.32), lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.09), radius: 14, y: 4)
+          .padding(.horizontal, 16)
+          .frame(height: 46)
+          .liquidGlass(in: Capsule(), interactive: true, fallbackShadowOpacity: 0.09)
 
-        Button {
-          withAnimation(.easeOut(duration: 0.18)) {
-            search = ""
-            searchFocused = false
-            searching = false
+          Button {
+            withAnimation(.easeOut(duration: 0.18)) {
+              search = ""
+              searchFocused = false
+              searching = false
+            }
+          } label: {
+            Image(systemName: "xmark")
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.primary)
+              .frame(width: 46, height: 46)
+              .liquidGlass(in: Circle(), interactive: true, fallbackShadowOpacity: 0.09)
           }
-        } label: {
-          Image(systemName: "xmark")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .frame(width: 46, height: 46)
-            .background(.regularMaterial, in: Circle())
-            .overlay(Circle().stroke(Color(.separator).opacity(0.32), lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.09), radius: 14, y: 4)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("取消搜索")
-      } else {
-        newSessionControl(host: host, connection: connection)
+          .buttonStyle(.plain)
+          .accessibilityLabel("取消搜索")
+        } else {
+          newSessionControl(host: host, connection: connection)
 
-        Button {
-          withAnimation(.easeOut(duration: 0.18)) {
-            searching = true
-            searchFocused = true
+          Button {
+            withAnimation(.easeOut(duration: 0.18)) {
+              searching = true
+              searchFocused = true
+            }
+          } label: {
+            Image(systemName: "magnifyingglass")
+              .font(.body.weight(.medium))
+              .foregroundStyle(.primary)
+              .frame(width: 46, height: 46)
+              .liquidGlass(in: Circle(), interactive: true, fallbackShadowOpacity: 0.09)
           }
-        } label: {
-          Image(systemName: "magnifyingglass")
-            .font(.body.weight(.medium))
-            .foregroundStyle(.primary)
-            .frame(width: 46, height: 46)
-            .background(.regularMaterial, in: Circle())
-            .overlay(Circle().stroke(Color(.separator).opacity(0.32), lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.09), radius: 14, y: 4)
+          .buttonStyle(.plain)
+          .accessibilityLabel("搜索工作区或会话")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("搜索工作区或会话")
       }
     }
     .padding(.horizontal, 16)
@@ -688,9 +685,7 @@ private struct HomeView: View {
     }
     .padding(.horizontal, 18)
     .frame(height: 46)
-    .background(.regularMaterial, in: Capsule())
-    .overlay(Capsule().stroke(Color(.separator).opacity(0.32), lineWidth: 0.75))
-    .shadow(color: .black.opacity(0.09), radius: 14, y: 4)
+    .liquidGlass(in: Capsule(), interactive: true, fallbackShadowOpacity: 0.09)
 
     if workspaces.count == 1, let only = workspaces.first {
       Button {
@@ -1007,5 +1002,118 @@ private struct HostManagerSheet: View {
         await onRefresh()
       }
     }
+  }
+}
+
+struct SoftScrollEdge: ViewModifier {
+  var edges: Edge.Set = .top
+  func body(content: Content) -> some View {
+    if #available(iOS 26, *) {
+      content.scrollEdgeEffectStyle(.soft, for: edges)
+    } else {
+      content
+    }
+  }
+}
+
+struct AdaptiveGlassContainer<Content: View>: View {
+  var spacing: CGFloat = 10
+  @ViewBuilder var content: () -> Content
+
+  var body: some View {
+    if #available(iOS 26, *) {
+      GlassEffectContainer(spacing: spacing) {
+        content()
+      }
+    } else {
+      content()
+    }
+  }
+}
+
+extension View {
+  /// Applies native iOS 26 Liquid Glass, with a matching material fallback on iOS 17–25.
+  @ViewBuilder
+  func liquidGlass<S: Shape>(
+    in shape: S,
+    interactive: Bool = false,
+    tint: Color? = nil,
+    fallbackShadowOpacity: Double = 0.08
+  ) -> some View {
+    if #available(iOS 26, *) {
+      let base = Glass.regular
+      let tinted = tint.map { base.tint($0) } ?? base
+      let resolved = interactive ? tinted.interactive() : tinted
+      self.glassEffect(resolved, in: shape)
+    } else {
+      self
+        .background {
+          if let tint {
+            shape.fill(tint.opacity(0.11))
+          }
+        }
+        .background(.regularMaterial, in: shape)
+        .overlay(
+          shape.stroke(
+            (tint ?? Color(.separator)).opacity(tint == nil ? 0.32 : 0.28),
+            lineWidth: tint == nil ? 0.75 : 1)
+        )
+        .shadow(color: .black.opacity(fallbackShadowOpacity), radius: 12, y: 3)
+    }
+  }
+}
+
+/// Seamless frosted top blur fading from full chrome blur under the status bar
+/// down to transparent below the navigation bar, supporting light and dark modes.
+struct ProgressiveTopBlur: UIViewRepresentable {
+  func makeUIView(context: Context) -> ProgressiveTopBlurView { ProgressiveTopBlurView() }
+  func updateUIView(_ uiView: ProgressiveTopBlurView, context: Context) {}
+}
+
+final class ProgressiveTopBlurView: UIView {
+  private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+  private let gradMask = CAGradientLayer()
+  private let wash = CAGradientLayer()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isUserInteractionEnabled = false
+    backgroundColor = .clear
+    blur.isUserInteractionEnabled = false
+    addSubview(blur)
+    gradMask.colors = [
+      UIColor.black.cgColor,
+      UIColor.black.withAlphaComponent(0.98).cgColor,
+      UIColor.black.withAlphaComponent(0.80).cgColor,
+      UIColor.black.withAlphaComponent(0.38).cgColor,
+      UIColor.clear.cgColor,
+    ]
+    gradMask.locations = [0.0, 0.48, 0.68, 0.84, 1.0]
+    layer.mask = gradMask
+    layer.addSublayer(wash)
+    updateWashColors()
+    registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+      self.updateWashColors()
+    }
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    blur.frame = bounds
+    gradMask.frame = bounds
+    wash.frame = bounds
+  }
+
+  private func updateWashColors() {
+    let bg = UIColor.systemBackground
+    wash.colors = [
+      bg.withAlphaComponent(0.78).cgColor,
+      bg.withAlphaComponent(0.62).cgColor,
+      bg.withAlphaComponent(0.34).cgColor,
+      bg.withAlphaComponent(0.0).cgColor,
+    ]
+    wash.locations = [0.0, 0.46, 0.72, 1.0]
   }
 }

@@ -199,11 +199,8 @@ struct FileDownloadOverlay: View {
     .padding(.horizontal, 24)
     .padding(.vertical, 20)
     .frame(maxWidth: 260)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 16, style: .continuous)
-        .stroke(Color(.separator).opacity(0.35), lineWidth: 0.75)
-    )
-    .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+    .liquidGlass(
+      in: RoundedRectangle(cornerRadius: 18, style: .continuous),
+      fallbackShadowOpacity: 0.12)
   }
 }

@@ -180,7 +180,48 @@ public func formatDurationChinese(_ seconds: Int) -> String {
   return "\(secs) 秒"
 }
 
+public enum ProcessDisplayItem: Identifiable, Sendable {
+  case entry(ProcessEntry)
+  case foldedActivity(ActivityFold)
+
+  public var id: String {
+    switch self {
+    case .entry(let entry): return entry.id
+    case .foldedActivity(let fold): return fold.id
+    }
+  }
+}
+
+public struct ActivityFold: Identifiable, Sendable {
+  public let id: String
+  public let entries: [ProcessEntry]
+  public let thinkCount: Int
+  public let toolCount: Int
+  public let hasError: Bool
+  public let isActive: Bool
+  public let latestPreview: String?
+
+  public var stepCount: Int { thinkCount + toolCount }
+
+  /// Primary label shown on the collapsed header row.
+  public var titleText: String {
+    isActive ? "正在思考中…" : "已思考并执行"
+  }
+
+  /// Compact breakdown shown alongside the title on the collapsed header row.
+  public var summaryText: String {
+    var parts: [String] = []
+    if thinkCount > 0 { parts.append("思考 \(thinkCount) 次") }
+    if toolCount > 0 { parts.append("执行 \(toolCount) 次操作") }
+    return parts.isEmpty ? "\(entries.count) 步" : parts.joined(separator: "，")
+  }
+}
+
 public struct ProcessGroup: Identifiable, Sendable {
+  /// Default threshold for consecutive thinking/tool entries without text output
+  /// before folding them into a compact thinking-style row.
+  public static let defaultActivityFoldThreshold = 4
+
   public let id: String
   public let entries: [ProcessEntry]
   public let thinkCount: Int
@@ -194,6 +235,112 @@ public struct ProcessGroup: Identifiable, Sendable {
   public let time: Double?
   public let defaultExpanded: Bool
   public let isPartial: Bool
+  public let isLive: Bool
+
+  public init(
+    id: String,
+    entries: [ProcessEntry],
+    thinkCount: Int,
+    toolCount: Int,
+    outputCount: Int,
+    recordCount: Int,
+    hasError: Bool,
+    singleToolName: String?,
+    singleToolState: String?,
+    durationSeconds: Int?,
+    time: Double?,
+    defaultExpanded: Bool,
+    isPartial: Bool,
+    isLive: Bool = false
+  ) {
+    self.id = id
+    self.entries = entries
+    self.thinkCount = thinkCount
+    self.toolCount = toolCount
+    self.outputCount = outputCount
+    self.recordCount = recordCount
+    self.hasError = hasError
+    self.singleToolName = singleToolName
+    self.singleToolState = singleToolState
+    self.durationSeconds = durationSeconds
+    self.time = time
+    self.defaultExpanded = defaultExpanded
+    self.isPartial = isPartial
+    self.isLive = isLive
+  }
+
+  /// Groups contiguous thinking/tool runs (uninterrupted by text notes or records)
+  /// into a compact `ActivityFold` once the run reaches `threshold` entries.
+  public func displayItems(threshold: Int = ProcessGroup.defaultActivityFoldThreshold)
+    -> [ProcessDisplayItem]
+  {
+    let effectiveThreshold = max(2, threshold)
+    var items: [ProcessDisplayItem] = []
+    var buffer: [ProcessEntry] = []
+
+    func flushBuffer(isTrailing: Bool) {
+      guard !buffer.isEmpty else { return }
+      if buffer.count >= effectiveThreshold {
+        var thinks = 0
+        var tools = 0
+        var error = false
+        var latest: String?
+        for entry in buffer {
+          switch entry {
+          case .thinking(_, let steps):
+            thinks += steps.count
+            if let s = steps.last?.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !s.isEmpty
+            {
+              latest = s
+            }
+          case .tools(_, let calls):
+            tools += calls.count
+            if calls.contains(where: { $0.state == "error" }) { error = true }
+            if let last = calls.last {
+              latest = last.rowLabel
+            }
+          case .note, .record:
+            break
+          }
+        }
+        let foldID = "\(id):fold:\(buffer.first?.id ?? "\(items.count)")"
+        items.append(
+          .foldedActivity(
+            ActivityFold(
+              id: foldID,
+              entries: buffer,
+              thinkCount: thinks,
+              toolCount: tools,
+              hasError: error,
+              isActive: isLive && isTrailing,
+              latestPreview: latest)))
+      } else {
+        items.append(contentsOf: buffer.map(ProcessDisplayItem.entry))
+      }
+      buffer = []
+    }
+
+    for entry in entries {
+      switch entry {
+      case .thinking, .tools:
+        buffer.append(entry)
+      case .note, .record:
+        flushBuffer(isTrailing: false)
+        items.append(.entry(entry))
+      }
+    }
+    flushBuffer(isTrailing: true)
+    return items
+  }
+
+  /// True when the group ends with an actively running folded thinking/execution row.
+  public var hasTrailingActiveFold: Bool {
+    guard isLive, defaultExpanded,
+      case .foldedActivity(let fold) = displayItems().last
+    else { return false }
+    return fold.isActive
+  }
 
   /// Turn-level GPT-style duration label when timestamps span at least 1 second.
   public var durationLabel: String? {
@@ -461,7 +608,8 @@ public enum TranscriptGrouping {
             durationSeconds: durationSeconds,
             time: groupTime,
             defaultExpanded: defaultExpanded,
-            isPartial: isPartial)))
+            isPartial: isPartial,
+            isLive: finalAnswer == nil && isLatestOpenTurn)))
     }
 
     if let finalAnswer {

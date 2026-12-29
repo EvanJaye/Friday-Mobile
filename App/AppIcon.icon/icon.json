@@ -1,0 +1,137 @@
+{
+  "color-space-for-untagged-svg-colors": "display-p3",
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.11765,0.12941,0.25882,1.00000",
+      "extended-srgb:0.04314,0.05098,0.10196,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
+      }
+    }
+  },
+  "groups": [
+    {
+      "blend-mode": "normal",
+      "blur-material": 0.35,
+      "hidden": false,
+      "layers": [
+        {
+          "image-name": "06-orbit-capsule-5.svg",
+          "name": "orbit capsule 5",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "blend-mode": "normal",
+          "fill": "automatic"
+        },
+        {
+          "image-name": "05-orbit-capsule-4.svg",
+          "name": "orbit capsule 4",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "blend-mode": "normal",
+          "fill": "automatic"
+        },
+        {
+          "image-name": "04-orbit-capsule-3.svg",
+          "name": "orbit capsule 3",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "blend-mode": "normal",
+          "fill": "automatic"
+        },
+        {
+          "image-name": "03-orbit-capsule-2.svg",
+          "name": "orbit capsule 2",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "blend-mode": "normal",
+          "fill": "automatic"
+        },
+        {
+          "image-name": "02-orbit-capsule-1.svg",
+          "name": "orbit capsule 1",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "blend-mode": "normal",
+          "fill": "automatic"
+        },
+        {
+          "image-name": "01-active-orbit-capsule.svg",
+          "name": "active orbit capsule",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "blend-mode": "normal",
+          "fill": "automatic"
+        }
+      ],
+      "lighting": "individual",
+      "name": "fridayorbit",
+      "position": {
+        "scale": 1,
+        "translation-in-points": [
+          0,
+          0
+        ]
+      },
+      "refractivity": {
+        "enabled": true,
+        "strength": 0.32,
+        "depth": 0.32
+      },
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.36
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.3
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  },
+  "features": [
+    "refractivity"
+  ]
+}

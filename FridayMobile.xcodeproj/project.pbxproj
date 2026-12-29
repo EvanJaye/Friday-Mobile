@@ -9,7 +9,9 @@
 /* Begin PBXBuildFile section */
 		1BA738CD5B963925E425BA22 /* CoreFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 563784A8732F44FC15059B9F /* CoreFoundation.framework */; };
 		1E0C76D12B9C2D6A26B74AF5 /* Friday.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AB988ECF3E4CEC3B3F86592 /* Friday.swift */; };
+		1E8137E80912B42AC69C824B /* Attachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = F43DC7531DAF710C519FAD0B /* Attachments.swift */; };
 		2462D1E25D3EEA09714C2DD9 /* LiveChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FE7FE0C43BC87BA598BEC61 /* LiveChat.swift */; };
+		30BDB1C46C79F313DAD523A0 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 303F0389089D8E3F0EE459C6 /* AppIcon.icon */; };
 		4A4276BBA3B6594F4A6945E7 /* HostConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84E73CFBC1190EBAB06D8548 /* HostConnection.swift */; };
 		4FA3CBD1EE69C7352C7ED3CD /* Conversations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23CAFCEAD22C9631CE740525 /* Conversations.swift */; };
 		521E55CE92C7E27968F75CDB /* CTailcatBridge.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 007649D01D354E0538B226AE /* CTailcatBridge.xcframework */; };
@@ -24,10 +26,10 @@
 
 /* Begin PBXFileReference section */
 		007649D01D354E0538B226AE /* CTailcatBridge.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = CTailcatBridge.xcframework; path = TailcatBridge/CTailcatBridge.xcframework; sourceTree = "<group>"; };
-		08619D26ABE71069895D6A30 /* friday-mobile */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "friday-mobile"; path = .; sourceTree = SOURCE_ROOT; };
 		151877B5D148CDA154C60841 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		23CAFCEAD22C9631CE740525 /* Conversations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Conversations.swift; sourceTree = "<group>"; };
 		2AE5A5F36D4A9CDCD9267300 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		303F0389089D8E3F0EE459C6 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		563784A8732F44FC15059B9F /* CoreFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreFoundation.framework; path = System/Library/Frameworks/CoreFoundation.framework; sourceTree = SDKROOT; };
 		5FE7FE0C43BC87BA598BEC61 /* LiveChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveChat.swift; sourceTree = "<group>"; };
 		66B5A86D26143A31905B7BCF /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
@@ -37,6 +39,8 @@
 		8A98DFF22AAD145FE0BFD2A3 /* TailcatRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailcatRuntime.swift; sourceTree = "<group>"; };
 		8C454630B4BFE9930E183D87 /* FridayMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = FridayMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		94B716AF7B1B9DA85DA38DBD /* Routes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Routes.swift; sourceTree = "<group>"; };
+		CD82CC1178CD256E0386B9DA /* Friday-Mobile */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Friday-Mobile"; path = .; sourceTree = SOURCE_ROOT; };
+		F43DC7531DAF710C519FAD0B /* Attachments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Attachments.swift; sourceTree = "<group>"; };
 		F5000B95E35CEAFFC308932B /* FilePreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreview.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -59,7 +63,7 @@
 		0B3EA72A31E46EFF0DCB790E /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				08619D26ABE71069895D6A30 /* friday-mobile */,
+				CD82CC1178CD256E0386B9DA /* Friday-Mobile */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -67,6 +71,8 @@
 		B188ABDDD4D84D41C57A53C2 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				303F0389089D8E3F0EE459C6 /* AppIcon.icon */,
+				F43DC7531DAF710C519FAD0B /* Attachments.swift */,
 				23CAFCEAD22C9631CE740525 /* Conversations.swift */,
 				F5000B95E35CEAFFC308932B /* FilePreview.swift */,
 				7AB988ECF3E4CEC3B3F86592 /* Friday.swift */,
@@ -117,6 +123,7 @@
 			buildConfigurationList = 9EDD70B3AF8F02058DA8936F /* Build configuration list for PBXNativeTarget "FridayMobile" */;
 			buildPhases = (
 				AB517E84194FC85ABE58FE85 /* Sources */,
+				0B3FF4EBB6CDE36E3C0CBF64 /* Resources */,
 				48F5D70518C0BE6942C47E66 /* Frameworks */,
 			);
 			buildRules = (
@@ -164,11 +171,23 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		0B3FF4EBB6CDE36E3C0CBF64 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				30BDB1C46C79F313DAD523A0 /* AppIcon.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		AB517E84194FC85ABE58FE85 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1E8137E80912B42AC69C824B /* Attachments.swift in Sources */,
 				4FA3CBD1EE69C7352C7ED3CD /* Conversations.swift in Sources */,
 				C8F2FA54AB83D2B0A99A53E2 /* FilePreview.swift in Sources */,
 				1E0C76D12B9C2D6A26B74AF5 /* Friday.swift in Sources */,

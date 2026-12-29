@@ -1,5 +1,8 @@
 import FridayCore
+import PhotosUI
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 struct ChatNotice: Equatable {
   enum Kind { case info, success, warning }
@@ -29,10 +32,14 @@ final class LiveChat {
   var client: MobileClient { connection?.client ?? baseClient }
   var draft = ""
   var pending = ""
+  var pendingImages: [UIImage] = []
+  var pendingFileNames: [String] = []
   var answer = ""
+  var attachments: [DraftAttachment] = []
   var running: Bool
   var connected = false
   var writing = false
+  var uploading = false
   var stopping = false
   var notice: ChatNotice?
   var cards: [Approval] = []
@@ -71,6 +78,8 @@ final class LiveChat {
           running = list.items.first { $0.id == chat.id }?.running == true
           if !running {
             pending = ""
+            pendingImages = []
+            pendingFileNames = []
             answer = ""
             stopping = false
           }
@@ -113,6 +122,8 @@ final class LiveChat {
       let page = try await client.messages(chat)
       history.refresh(page)
       pending = ""
+      pendingImages = []
+      pendingFileNames = []
       answer = ""
     case .resync: throw RelayError.disconnected
     case .approval(let card):
@@ -136,24 +147,212 @@ final class LiveChat {
     case .other: return
     }
   }
+  var canSend: Bool {
+    let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return connected && !writing && !uploading && !running && (hasText || !attachments.isEmpty)
+  }
+
+  func addImage(data: Data, suggestedName: String? = nil) async {
+    guard attachments.count < 12 else {
+      notice = .init(kind: .warning, text: "单条消息最多添加 12 个附件。")
+      return
+    }
+    let prepared = await Task.detached(priority: .userInitiated) {
+      ImagePreparer.prepare(data: data, suggestedName: suggestedName)
+    }.value
+    guard let prepared, let thumb = UIImage(data: prepared.thumbnailData) else {
+      notice = .init(kind: .warning, text: "无法处理所选图片，请换一张再试。")
+      return
+    }
+    attachments.append(
+      DraftAttachment(
+        id: UUID(),
+        name: prepared.name,
+        payload: .image(
+          mediaType: prepared.mediaType,
+          data: prepared.data,
+          thumbnail: thumb,
+          width: prepared.width,
+          height: prepared.height)))
+  }
+
+  func addFile(url: URL) {
+    guard attachments.count < 12 else {
+      notice = .init(kind: .warning, text: "单条消息最多添加 12 个附件。")
+      return
+    }
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    let fileName = HostFileLink.sanitizeFilename(url.lastPathComponent)
+    let dir = FileManager.default.temporaryDirectory
+      .appending(path: "friday-upload-staging")
+      .appending(path: UUID().uuidString)
+    let destination = dir.appending(path: fileName)
+    do {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      if FileManager.default.fileExists(atPath: destination.path) {
+        try FileManager.default.removeItem(at: destination)
+      }
+      try FileManager.default.copyItem(at: url, to: destination)
+      let values = try destination.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+      let size = Int64(values.fileSize ?? 0)
+      attachments.append(
+        DraftAttachment(
+          id: UUID(),
+          name: fileName,
+          payload: .file(
+            localURL: destination,
+            size: size,
+            contentType: values.contentType?.preferredMIMEType)))
+    } catch {
+      try? FileManager.default.removeItem(at: dir)
+      notice = .init(kind: .warning, text: "无法读取文件「\(fileName)」。")
+    }
+  }
+
+  func removeAttachment(_ id: UUID) {
+    guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+    let removed = attachments.remove(at: index)
+    if let tempURL = removed.tempFileURL {
+      try? FileManager.default.removeItem(at: tempURL.deletingLastPathComponent())
+    }
+    if let receipt = removed.state.receipt {
+      let currentClient = client
+      Task { await currentClient.abortUpload(uploadId: receipt.uploadId) }
+    }
+  }
+
+  func cleanupAttachments() {
+    for item in attachments {
+      if let tempURL = item.tempFileURL {
+        try? FileManager.default.removeItem(at: tempURL.deletingLastPathComponent())
+      }
+    }
+  }
+
   func send() async {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty, !writing, !running, connected else { return }
-    writing = true
+    guard (!text.isEmpty || !attachments.isEmpty), !writing, !uploading, !running, connected else {
+      return
+    }
     notice = nil
-    pending = text
+
+    // 1. Upload any attachments that do not yet have a server receipt.
+    let activeClient = client
+    let attemptEndpoint = connection?.activeEndpoint
+    var uploadedImages: [UploadedImageRef] = []
+    var uploadedFilePaths: [String] = []
+    var uploadedFileNames: [String] = []
+    var previewThumbs: [UIImage] = []
+
+    if !attachments.isEmpty {
+      uploading = true
+      var failedMessage: String?
+      for idx in attachments.indices {
+        let item = attachments[idx]
+        if let existing = item.state.receipt {
+          if let mediaType = item.imageMediaType {
+            uploadedImages.append(
+              UploadedImageRef(uploadId: existing.uploadId, mediaType: mediaType, name: existing.name))
+            if let thumb = item.thumbnail { previewThumbs.append(thumb) }
+          } else {
+            uploadedFilePaths.append(existing.path)
+            uploadedFileNames.append(existing.name)
+          }
+          continue
+        }
+
+        let itemID = item.id
+        attachments[idx].state = .uploading(0)
+        do {
+          let receipt: UploadReceipt
+          switch item.payload {
+          case .image(_, let data, _, _, _):
+            receipt = try await activeClient.uploadFile(
+              data: data,
+              fileName: item.name,
+              sessionID: chat.id
+            ) { [weak self] progress in
+              Task { @MainActor in
+                guard let self,
+                  let pos = self.attachments.firstIndex(where: { $0.id == itemID })
+                else { return }
+                self.attachments[pos].state = .uploading(progress.fraction)
+              }
+            }
+          case .file(let localURL, _, _):
+            receipt = try await activeClient.uploadFile(
+              from: localURL,
+              fileName: item.name,
+              sessionID: chat.id
+            ) { [weak self] progress in
+              Task { @MainActor in
+                guard let self,
+                  let pos = self.attachments.firstIndex(where: { $0.id == itemID })
+                else { return }
+                self.attachments[pos].state = .uploading(progress.fraction)
+              }
+            }
+          }
+          if let pos = attachments.firstIndex(where: { $0.id == itemID }) {
+            attachments[pos].state = .uploaded(receipt)
+          }
+          if let mediaType = item.imageMediaType {
+            uploadedImages.append(
+              UploadedImageRef(uploadId: receipt.uploadId, mediaType: mediaType, name: receipt.name))
+            if let thumb = item.thumbnail { previewThumbs.append(thumb) }
+          } else {
+            uploadedFilePaths.append(receipt.path)
+            uploadedFileNames.append(receipt.name)
+          }
+        } catch {
+          let msg = (error as? LocalizedError)?.errorDescription ?? "上传失败，请重试"
+          if let pos = attachments.firstIndex(where: { $0.id == itemID }) {
+            attachments[pos].state = .failed(msg)
+          }
+          failedMessage = "「\(item.name)」\(msg)"
+          if let connection, let failed = attemptEndpoint {
+            await connection.noteFailure(error, failedEndpoint: failed)
+          }
+          break
+        }
+      }
+      uploading = false
+      if let failedMessage {
+        notice = .init(kind: .warning, text: failedMessage)
+        return
+      }
+    }
+
+    // 2. Compose prompt text with `@path` mentions for uploaded files and send.
+    let composed = FileMention.compose(text: text, filePaths: uploadedFilePaths)
+    let savedAttachments = attachments
+    writing = true
+    pending = composed
+    pendingImages = previewThumbs
+    pendingFileNames = uploadedFileNames
     draft = ""
+    attachments = []
     running = true
     defer { writing = false }
-    let attemptEndpoint = connection?.activeEndpoint
-    do { try await client.send(text, to: chat.id) } catch {
+    do {
+      try await activeClient.send(composed, uploadedImages: uploadedImages, to: chat.id)
+      for item in savedAttachments {
+        if let tempURL = item.tempFileURL {
+          try? FileManager.default.removeItem(at: tempURL.deletingLastPathComponent())
+        }
+      }
+    } catch {
       if let connection, let failed = attemptEndpoint {
         await connection.noteFailure(error, failedEndpoint: failed)
       }
       draft = text
+      attachments = savedAttachments
       pending = ""
+      pendingImages = []
+      pendingFileNames = []
       running = false
-      notice = .init(kind: .warning, text: "未确认发送结果，请核对会话后再试。")
+      notice = .init(kind: .warning, text: "未确认发送结果，已保留附件与草稿，请核对会话后再试。")
     }
   }
   func stop() async {
@@ -193,6 +392,11 @@ final class LiveChat {
 struct Composer: View {
   @Bindable var model: LiveChat
   @State private var confirming: Approval?
+  @State private var showingPhotoPicker = false
+  @State private var showingCamera = false
+  @State private var showingFileImporter = false
+  @State private var photoItems: [PhotosPickerItem] = []
+
   var body: some View {
     VStack(spacing: 10) {
       if let notice = model.notice {
@@ -204,14 +408,16 @@ struct Composer: View {
             .labelStyle(.iconOnly).font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(notice.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .liquidGlass(
+          in: RoundedRectangle(cornerRadius: 14, style: .continuous),
+          tint: notice.color,
+          fallbackShadowOpacity: 0.05)
       }
       if !model.connected {
         Label("正在连接会话，连接后可发送消息…", systemImage: "antenna.radiowaves.left.and.right")
           .font(.caption).foregroundStyle(.secondary)
           .padding(.horizontal, 12).padding(.vertical, 6)
-          .background(.regularMaterial, in: Capsule())
+          .liquidGlass(in: Capsule(), fallbackShadowOpacity: 0.05)
       }
       if let card = model.cards.first {
         VStack(alignment: .leading, spacing: 10) {
@@ -259,21 +465,63 @@ struct Composer: View {
           }.disabled(model.writing)
         }
         .padding(12)
-        .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.orange.opacity(0.28), lineWidth: 1))
+        .liquidGlass(
+          in: RoundedRectangle(cornerRadius: 18, style: .continuous),
+          tint: .orange,
+          fallbackShadowOpacity: 0.08)
       }
-      HStack(alignment: .bottom, spacing: 6) {
+      if !model.attachments.isEmpty {
+        DraftAttachmentStrip(
+          attachments: model.attachments,
+          disabled: model.writing || model.uploading,
+          onRemove: { model.removeAttachment($0) }
+        )
+      }
+      HStack(alignment: .bottom, spacing: 4) {
+        Menu {
+          Button("照片", systemImage: "photo.on.rectangle") {
+            showingPhotoPicker = true
+          }
+          if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            Button("拍照", systemImage: "camera") {
+              showingCamera = true
+            }
+          }
+          Button("文件", systemImage: "doc") {
+            showingFileImporter = true
+          }
+        } label: {
+          Image(systemName: "plus")
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(
+              (!model.connected || model.writing || model.uploading || model.running)
+                ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary)
+            )
+            .frame(width: 32, height: 32)
+            .background(Color(.tertiarySystemFill), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 7)
+        .padding(.bottom, 7)
+        .disabled(!model.connected || model.writing || model.uploading || model.running)
+        .accessibilityLabel("添加图片或文件")
+
         TextField(
           model.connected ? "给 Friday 发消息" : "连接中，暂不可发送",
           text: $model.draft,
           axis: .vertical
         )
         .lineLimit(1...6)
-        .padding(.leading, 16)
+        .padding(.leading, 4)
         .padding(.vertical, 11)
-        .disabled(!model.connected || model.writing)
-        if model.running {
+        .disabled(!model.connected || model.writing || model.uploading)
+        if model.uploading {
+          ProgressView()
+            .controlSize(.small)
+            .frame(width: 32, height: 32)
+            .padding(.trailing, 8)
+            .padding(.bottom, 7)
+        } else if model.running {
           Button("停止任务", systemImage: "stop.circle.fill") { Task { await model.stop() } }
             .labelStyle(.iconOnly)
             .font(.title)
@@ -287,21 +535,55 @@ struct Composer: View {
             .font(.title)
             .padding(.trailing, 6)
             .padding(.bottom, 5)
-            .disabled(
-              !model.connected || model.writing
-                || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(!model.canSend)
         }
       }
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 24, style: .continuous)
-          .stroke(Color(.separator).opacity(0.35), lineWidth: 0.75)
-      )
-      .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
+      .liquidGlass(
+        in: RoundedRectangle(cornerRadius: 24, style: .continuous),
+        interactive: true,
+        fallbackShadowOpacity: 0.08)
     }
     .padding(.horizontal, 14)
     .padding(.top, 4)
     .padding(.bottom, 6)
+    .photosPicker(
+      isPresented: $showingPhotoPicker,
+      selection: $photoItems,
+      maxSelectionCount: 9,
+      matching: .images,
+      photoLibrary: .shared()
+    )
+    .onChange(of: photoItems) { _, items in
+      guard !items.isEmpty else { return }
+      photoItems = []
+      Task {
+        for item in items {
+          if let data = try? await item.loadTransferable(type: Data.self) {
+            await model.addImage(data: data, suggestedName: nil)
+          }
+        }
+      }
+    }
+    .fileImporter(
+      isPresented: $showingFileImporter,
+      allowedContentTypes: [.item],
+      allowsMultipleSelection: true
+    ) { result in
+      switch result {
+      case .success(let urls):
+        for url in urls {
+          model.addFile(url: url)
+        }
+      case .failure:
+        model.notice = .init(kind: .warning, text: "无法打开文件选择器，请重试。")
+      }
+    }
+    .fullScreenCover(isPresented: $showingCamera) {
+      CameraPicker { data in
+        Task { await model.addImage(data: data, suggestedName: nil) }
+      }
+      .ignoresSafeArea()
+    }
     .confirmationDialog(
       "允许在此电脑执行一次？",
       isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
