@@ -182,6 +182,36 @@ public func filterSessions(_ items: [Conversation], in workspace: Workspace, kno
   .sorted { ($0.updatedAt ?? 0) > ($1.updatedAt ?? 0) }
 }
 
+/// Controls incremental batch expansion of conversations within a workspace.
+/// Views keep expansion counts in memory only and reset them on refresh so
+/// restarting the app or refreshing the list restores `initialLimit`.
+public enum WorkspaceSessionPaging {
+  public static let initialLimit = 5
+  public static let batchSize = 5
+
+  public static func visibleSlice<T>(
+    of items: [T], expandedCount: Int?, bypass: Bool = false,
+    initialLimit: Int = initialLimit
+  ) -> (visible: ArraySlice<T>, remaining: Int) {
+    if bypass || items.count <= initialLimit {
+      return (items[...], 0)
+    }
+    let limit = max(initialLimit, expandedCount ?? initialLimit)
+    if limit >= items.count {
+      return (items[...], 0)
+    }
+    return (items.prefix(limit), items.count - limit)
+  }
+
+  public static func nextExpandedCount(
+    current: Int?, total: Int,
+    initialLimit: Int = initialLimit, batchSize: Int = batchSize
+  ) -> Int {
+    let base = max(initialLimit, current ?? initialLimit)
+    return min(total, base + max(1, batchSize))
+  }
+}
+
 /// Formats a millisecond timestamp into compact Chinese relative duration (e.g. `54分钟`, `16小时`, `3天`).
 public func compactRelativeTime(_ ms: Double, now: Date = Date()) -> String {
   let seconds = max(0, Int(now.timeIntervalSince1970 - ms / 1000))

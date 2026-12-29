@@ -157,3 +157,34 @@ import Testing
   #expect(filterSessions([s1, s2], in: ws1, known: [ws1, ws2]).map(\.id) == ["s1"])
   #expect(filterSessions([s1, s2], in: ws2, known: [ws1, ws2]).map(\.id) == ["s2"])
 }
+
+@Test func workspaceSessionPagingExpandsInBatches() {
+  let items = Array(1...13)
+
+  let initial = WorkspaceSessionPaging.visibleSlice(of: items, expandedCount: nil)
+  #expect(Array(initial.visible) == [1, 2, 3, 4, 5])
+  #expect(initial.remaining == 8)
+
+  let step1 = WorkspaceSessionPaging.nextExpandedCount(current: nil, total: items.count)
+  #expect(step1 == 10)
+  let after1 = WorkspaceSessionPaging.visibleSlice(of: items, expandedCount: step1)
+  #expect(Array(after1.visible) == Array(1...10))
+  #expect(after1.remaining == 3)
+
+  let step2 = WorkspaceSessionPaging.nextExpandedCount(current: step1, total: items.count)
+  #expect(step2 == 13)
+  let after2 = WorkspaceSessionPaging.visibleSlice(of: items, expandedCount: step2)
+  #expect(Array(after2.visible) == items)
+  #expect(after2.remaining == 0)
+
+  let bypassed = WorkspaceSessionPaging.visibleSlice(of: items, expandedCount: nil, bypass: true)
+  #expect(Array(bypassed.visible) == items)
+  #expect(bypassed.remaining == 0)
+
+  let small = WorkspaceSessionPaging.visibleSlice(of: [1, 2, 3], expandedCount: nil)
+  #expect(Array(small.visible) == [1, 2, 3])
+  #expect(small.remaining == 0)
+  let shrunk = WorkspaceSessionPaging.visibleSlice(of: [1, 2, 3, 4, 5, 6], expandedCount: 15)
+  #expect(Array(shrunk.visible) == [1, 2, 3, 4, 5, 6])
+  #expect(shrunk.remaining == 0)
+}

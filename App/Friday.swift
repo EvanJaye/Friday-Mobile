@@ -18,6 +18,7 @@ private struct HomeView: View {
   @State private var lastLoadedHostID = ""
 
   @State private var collapsedWorkspaces: Set<String> = []
+  @State private var visibleSessionCounts: [String: Int] = [:]
   @State private var expandedParents: Set<String> = []
   @State private var expandedOrphans: Set<String> = []
   @State private var runningOnly = false
@@ -431,7 +432,10 @@ private struct HomeView: View {
     }
     .scrollDismissesKeyboard(.interactively)
     .refreshable {
-      await reloadCurrentHost()
+      let task = Task { @MainActor in
+        await reloadCurrentHost(resetFoldState: true)
+      }
+      await task.value
     }
     .modifier(SoftScrollEdge(edges: .vertical))
   }
@@ -485,7 +489,12 @@ private struct HomeView: View {
             .padding(.leading, 22)
             .padding(.vertical, 8)
         } else {
-          ForEach(section.groups.main) { chat in
+          let pagingKey = "\(host.id)::\(section.id)"
+          let page = WorkspaceSessionPaging.visibleSlice(
+            of: section.groups.main,
+            expandedCount: visibleSessionCounts[pagingKey],
+            bypass: hasQuery || runningOnly)
+          ForEach(page.visible) { chat in
             let children = section.groups.childrenByParent[chat.id] ?? []
             VStack(alignment: .leading, spacing: 0) {
               NavigationLink {
@@ -544,6 +553,34 @@ private struct HomeView: View {
                 }
               }
             }
+          }
+
+          if page.remaining > 0 {
+            Button {
+              withAnimation(.easeOut(duration: 0.16)) {
+                visibleSessionCounts[pagingKey] = WorkspaceSessionPaging.nextExpandedCount(
+                  current: visibleSessionCounts[pagingKey], total: section.groups.main.count)
+              }
+            } label: {
+              HStack(spacing: 6) {
+                Image(systemName: "chevron.down")
+                  .font(.caption2.weight(.semibold))
+                  .foregroundStyle(.tertiary)
+                Text("展示更多")
+                  .font(.subheadline)
+                  .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Text("还有 \(page.remaining) 个")
+                  .font(.footnote)
+                  .foregroundStyle(.tertiary)
+                  .monospacedDigit()
+                  .fixedSize()
+              }
+              .padding(.leading, 18)
+              .padding(.vertical, 8)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
           }
 
           if !section.groups.orphanSubagents.isEmpty {
@@ -781,13 +818,23 @@ private struct HomeView: View {
     }
   }
 
-  private func reloadCurrentHost() async {
+  private func resetExpandedLists() {
+    visibleSessionCounts.removeAll()
+    expandedParents.removeAll()
+    expandedOrphans.removeAll()
+  }
+
+  private func reloadCurrentHost(resetFoldState: Bool = false) async {
     guard let host = currentHost, let connection = currentConnection, !Task.isCancelled else {
       return
+    }
+    if resetFoldState {
+      resetExpandedLists()
     }
     if lastLoadedHostID != host.id {
       workspaces = []
       allSessions = []
+      resetExpandedLists()
       failed = false
       lastLoadedHostID = host.id
     }
