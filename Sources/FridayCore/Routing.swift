@@ -319,6 +319,12 @@ public enum RouteSelector {
         return false
       }
     }
+    if let modelError = error as? ModelSwitchError {
+      if case .failed(let status, _, _) = modelError {
+        return status >= 500
+      }
+      return false
+    }
     if error is URLError {
       return true
     }

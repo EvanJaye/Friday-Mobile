@@ -249,6 +249,7 @@ struct Transcript: View {
   @State private var downloadTask: Task<Void, Never>?
   @State private var previewFile: DownloadedFile?
   @State private var previewImage: ImagePreviewItem?
+  @State private var showingModelPicker = false
   @State private var lastPreviewDirectory: URL?
   @State private var previewError: String?
 
@@ -478,6 +479,9 @@ struct Transcript: View {
     .sheet(item: $previewImage) { item in
       ImageViewerSheet(item: item)
     }
+    .sheet(isPresented: $showingModelPicker) {
+      ModelPickerSheet(model: live)
+    }
     .sheet(
       item: $previewFile,
       onDismiss: {
@@ -526,6 +530,24 @@ struct Transcript: View {
           Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if chat.origin != "subagent" {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button {
+            showingModelPicker = true
+            if live.modelCatalog == nil && !live.loadingModels {
+              Task { await live.loadModels(fresh: false) }
+            }
+          } label: {
+            if live.isSwitchingModel {
+              ProgressView()
+                .controlSize(.small)
+            } else {
+              Image(systemName: "ellipsis")
+            }
+          }
+          .accessibilityLabel("切换模型，当前：\(live.modelCapsuleLabel)")
+        }
       }
     }
     .modifier(AdaptiveNavBarBlur())

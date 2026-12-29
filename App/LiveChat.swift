@@ -45,6 +45,10 @@ final class LiveChat {
   var cards: [Approval] = []
   var history = History()
   var cursor: Int?
+  var modelCatalog: SessionModels?
+  var loadingModels = false
+  var switchingModelKey: String?
+  var modelError: String?
   private var handledApprovalID: String?
   init(client: MobileClient, chat: Conversation, connection: HostConnection? = nil) {
     self.baseClient = client
@@ -82,6 +86,11 @@ final class LiveChat {
             pendingFileNames = []
             answer = ""
             stopping = false
+          }
+          if modelCatalog == nil && !loadingModels {
+            Task { @MainActor [weak self] in
+              await self?.loadModels(fresh: false)
+            }
           }
         }
         let streamClient = connection?.client ?? baseClient
@@ -147,6 +156,68 @@ final class LiveChat {
     case .other: return
     }
   }
+  var activeModelSelection: ModelSelection? {
+    modelCatalog?.activeSelection
+  }
+
+  var isSwitchingModel: Bool {
+    switchingModelKey != nil
+  }
+
+  var modelCapsuleLabel: String {
+    if let modelCatalog {
+      return modelCatalog.compactLabel()
+    }
+    return loadingModels ? "加载模型…" : "模型"
+  }
+
+  func loadModels(fresh: Bool = false) async {
+    guard !loadingModels, chat.origin != "subagent" else { return }
+    loadingModels = true
+    defer { loadingModels = false }
+    if fresh { modelError = nil }
+    do {
+      let catalog: SessionModels
+      if let connection {
+        catalog = try await connection.performRead {
+          try await $0.sessionModels(sessionID: chat.id, fresh: fresh)
+        }
+      } else {
+        catalog = try await baseClient.sessionModels(sessionID: chat.id, fresh: fresh)
+      }
+      modelCatalog = catalog
+      modelError = nil
+    } catch {
+      if Task.isCancelled { return }
+      modelError = (error as? LocalizedError)?.errorDescription ?? "无法加载模型列表"
+    }
+  }
+
+  @discardableResult
+  func switchModel(to selection: ModelSelection, spinnerKey: String? = nil) async -> Bool {
+    guard connected, !running, !writing, !uploading, !isSwitchingModel else { return false }
+    let attemptEndpoint = connection?.activeEndpoint
+    let activeClient = client
+    switchingModelKey = spinnerKey ?? selection.key
+    modelError = nil
+    defer { switchingModelKey = nil }
+    do {
+      let confirmed = try await activeClient.selectModel(sessionID: chat.id, selection: selection)
+      if let modelCatalog {
+        self.modelCatalog = modelCatalog.updatingCurrent(confirmed)
+      }
+      let label = modelCatalog?.compactLabel(for: confirmed) ?? confirmed.model
+      notice = .init(kind: .success, text: "已切换到 \(label)")
+      return true
+    } catch {
+      if let connection, let failed = attemptEndpoint {
+        await connection.noteFailure(error, failedEndpoint: failed)
+      }
+      modelError = (error as? LocalizedError)?.errorDescription ?? "切换模型失败，请重试"
+      return false
+    }
+  }
+
   var canSend: Bool {
     let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     return connected && !writing && !uploading && !running && (hasText || !attachments.isEmpty)
@@ -593,5 +664,240 @@ struct Composer: View {
     } message: { card in
       Text(card.command ?? card.fact ?? card.reason ?? card.toolName ?? "请在电脑端核对操作详情")
     }
+  }
+}
+
+struct ModelPickerSheet: View {
+  @Bindable var model: LiveChat
+  @Environment(\.dismiss) private var dismiss
+
+  private var canSwitch: Bool {
+    model.connected && !model.running && !model.writing && !model.uploading && !model.isSwitchingModel
+  }
+
+  var body: some View {
+    NavigationStack {
+      List {
+        if let error = model.modelError {
+          Section {
+            HStack(alignment: .top, spacing: 8) {
+              Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+              Text(error)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+            }
+          }
+        }
+
+        if model.running {
+          Section {
+            Label("当前任务生成中，结束后可切换模型", systemImage: "hourglass")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+          }
+        }
+
+        if let catalog = model.modelCatalog {
+          let active = catalog.activeSelection
+          let groups = catalog.availableGroups
+
+          if let active,
+            let currentItem = catalog.modelItem(for: active),
+            let efforts = currentItem.reasoning?.efforts,
+            !efforts.isEmpty
+          {
+            Section("推理强度 · \(currentItem.name)") {
+              ForEach(efforts) { effort in
+                let spinnerKey = "effort:\(effort.id)"
+                let selectedEffort = active.reasoningEffort ?? currentItem.reasoning?.defaultEffort
+                let isSelected = selectedEffort == effort.id
+                Button {
+                  guard !isSelected else { return }
+                  let target = ModelSelection(
+                    provider: active.provider,
+                    model: active.model,
+                    reasoningEffort: effort.id)
+                  Task {
+                    await model.switchModel(to: target, spinnerKey: spinnerKey)
+                  }
+                } label: {
+                  HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(effort.name)
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                      if let desc = effort.description, !desc.isEmpty {
+                        Text(desc)
+                          .font(.caption)
+                          .foregroundStyle(.secondary)
+                          .lineLimit(2)
+                      }
+                    }
+                    Spacer(minLength: 8)
+                    if model.switchingModelKey == spinnerKey {
+                      ProgressView().controlSize(.small)
+                    } else if isSelected {
+                      Image(systemName: "checkmark")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.tint)
+                    }
+                  }
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSwitch)
+              }
+            }
+          }
+
+          if groups.isEmpty {
+            Section {
+              ContentUnavailableView(
+                "暂无可用模型",
+                systemImage: "sparkles",
+                description: Text("请确认电脑端已配置模型渠道，然后刷新重试。")
+              )
+              .listRowBackground(Color.clear)
+            }
+          } else {
+            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+              Section {
+                ForEach(group.models) { item in
+                  let selection = catalog.resolvedSelection(group: group, model: item)
+                  let isSelected = active?.provider == group.id && active?.model == item.id
+                  Button {
+                    if isSelected {
+                      dismiss()
+                      return
+                    }
+                    Task {
+                      if await model.switchModel(to: selection) {
+                        dismiss()
+                      }
+                    }
+                  } label: {
+                    HStack(spacing: 12) {
+                      VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                          Text(item.name)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                          if let efforts = item.reasoning?.efforts, !efforts.isEmpty {
+                            Text("推理")
+                              .font(.caption2.weight(.medium))
+                              .foregroundStyle(.secondary)
+                              .padding(.horizontal, 5)
+                              .padding(.vertical, 1)
+                              .background(Color(.tertiarySystemFill), in: Capsule())
+                          }
+                        }
+                        if let desc = item.description, !desc.isEmpty {
+                          Text(desc)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        }
+                      }
+                      Spacer(minLength: 8)
+                      if model.switchingModelKey == selection.key {
+                        ProgressView().controlSize(.small)
+                      } else if isSelected {
+                        Image(systemName: "checkmark")
+                          .font(.subheadline.weight(.semibold))
+                          .foregroundStyle(.tint)
+                      }
+                    }
+                    .contentShape(Rectangle())
+                  }
+                  .buttonStyle(.plain)
+                  .disabled(!canSwitch && !isSelected)
+                }
+              } header: {
+                Text(group.name)
+              } footer: {
+                if index == groups.count - 1 {
+                  Text("切换后立即应用到当前会话；部分宿主版本会同步更新电脑端默认模型。")
+                }
+              }
+            }
+          }
+
+          if let failures = catalog.failures, !failures.isEmpty {
+            Section("部分渠道暂不可用") {
+              ForEach(Array(failures.enumerated()), id: \.offset) { _, failure in
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(failure.name ?? failure.id ?? "未知渠道")
+                    .font(.subheadline)
+                  if let msg = failure.message, !msg.isEmpty {
+                    Text(msg)
+                      .font(.caption)
+                      .foregroundStyle(.secondary)
+                      .lineLimit(2)
+                  }
+                }
+              }
+            }
+          }
+        } else if model.loadingModels {
+          Section {
+            HStack(spacing: 10) {
+              ProgressView().controlSize(.small)
+              Text("正在加载模型列表…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 8)
+          }
+        } else {
+          Section {
+            VStack(spacing: 10) {
+              ContentUnavailableView(
+                "尚未获取模型列表",
+                systemImage: "sparkles",
+                description: Text(model.modelError ?? "点击下方按钮重试加载。")
+              )
+              Button("重新加载") {
+                Task { await model.loadModels(fresh: true) }
+              }
+              .buttonStyle(.borderedProminent)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .listRowBackground(Color.clear)
+          }
+        }
+      }
+      .listStyle(.insetGrouped)
+      .navigationTitle("切换模型")
+      .navigationBarTitleDisplayMode(.inline)
+      .refreshable {
+        await model.loadModels(fresh: true)
+      }
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button {
+            Task { await model.loadModels(fresh: true) }
+          } label: {
+            if model.loadingModels {
+              ProgressView().controlSize(.small)
+            } else {
+              Image(systemName: "arrow.clockwise")
+            }
+          }
+          .disabled(model.loadingModels)
+          .accessibilityLabel("刷新模型列表")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("完成") {
+            dismiss()
+          }
+          .fontWeight(.semibold)
+        }
+      }
+    }
+    .presentationDetents([.medium, .large])
+    .presentationDragIndicator(.visible)
   }
 }
