@@ -32,3 +32,6 @@ project.xcworkspace/xcshareddata/swiftpm/
 # Embedded Go tailcat build outputs (rebuild with TailcatBridge/Makefile)
 TailcatBridge/build/
 TailcatBridge/CTailcatBridge.xcframework/
+
+# Local icon/design generation artifacts (shipped icon lives in App/AppIcon.icon/)
+design/
